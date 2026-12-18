@@ -19,15 +19,17 @@ DOI:10.1109/72.80205	yes (Crossref)	Model-free distributed learning (Dembo, 1990
 arXiv:2606.05516	yes (arXiv API)	Dominant-Layer ZO: A Single Layer Dominates Zeroth-Order Fine-Tuning of LLMs (Yu, 2026)	raw	layer effect more concentrated under ZO than FO, LLaMA2-7B
 arXiv:2310.15213	yes (arXiv API)	Function Vectors in Large Language Models (Todd, 2023)	raw	addition at the last token near one third of depth
 arXiv:2307.09458	yes (arXiv API)	Does Circuit Analysis Interpretability Scale? Evidence from Multiple Choice Capabilities in Chinchilla (Lieberum, 2023)	raw	letter answers at chance for the smaller models (table 1)
-arXiv:2303.14773	yes (arXiv API)	BlackVIP: Black-Box Visual Prompting for Robust Transfer Learning (Oh, 2023)	agent-raw	small module between two frozen vision models trained by SPSA
-arXiv:2403.13187	yes (arXiv API)	Evolutionary Optimization of Model Merging Recipes (Akiba, 2024)	agent-raw	layer routing between two frozen LLMs tuned by CMA-ES
-arXiv:2306.03082	yes (arXiv API)	InstructZero: Efficient Instruction Optimization for Black-Box Large Language Models (Chen, 2023)	agent-raw	soft prompt tuned by Bayesian optimisation, text channel
-arXiv:2612.02983	yes (arXiv API)	PreLat: Prefill States as Latent Messages Between Model Families (Lei, 2026)	agent-raw	message-swap audit of existing channels (appendix B)
+arXiv:2303.14773	yes (arXiv API)	BlackVIP: Black-Box Visual Prompting for Robust Transfer Learning (Oh, 2023)	raw	small module between frozen encoder and frozen vision classifier, SPSA on task loss, pixel channel; ZO below gradient on the same 69K module (table 3)
+arXiv:2403.13187	yes (arXiv API)	Evolutionary Optimization of Model Merging Recipes (Akiba, 2024)	raw	CMA-ES on inference path plus scalar gain per layer pair between two frozen same-family LLMs
+arXiv:2306.03082	yes (arXiv API)	InstructZero: Efficient Instruction Optimization for Black-Box Large Language Models (Chen, 2023)	raw	soft prompt tuned by Bayesian optimisation, text channel
+arXiv:2612.02983	yes (arXiv API)	PreLat: Prefill States as Latent Messages Between Model Families (Lei, 2026)	raw	message-swap audit of existing channels (appendix B, table 12); own channel collapses under swap (table 2)
 arXiv:2608.04893	yes (arXiv API)	When Does Latent Communication Pay? A Causal Audit of Relayed KV Caches in Multi-Agent LLMs (Cheng, 2026)	agent-raw	transfer when the task requires sender-only information
-arXiv:2611.36942	yes (arXiv API)	Are All Models Multimodal? Linear Bridges Connect Frozen Models Within, Not Outside, Their Training Subspaces (Kielian, 2026)	agent-raw	bridges between LLMs trained by gradient; valid only where fitted
+arXiv:2611.36942	yes (arXiv API)	Are All Models Multimodal? Linear Bridges Connect Frozen Models Within, Not Outside, Their Training Subspaces (Kielian, 2026)	raw	closed-form maps between input embeddings fail; gradient-trained bridges valid only where fitted
 arXiv:2410.07698	yes (arXiv API)	Enhancing Zeroth-order Fine-tuning for Language Models with Low-rank Structures (Chen, 2024)	agent-raw	zeroth-order bound with explicit dimension
-arXiv:2512.04695	yes (arXiv API)	TRINITY: An Evolved LLM Coordinator (Xu, 2025)	lead	linear head on a frozen LLM hidden state tuned by CMA-ES
+arXiv:2512.04695	yes (arXiv API)	TRINITY: An Evolved LLM Coordinator (Xu, 2025)	raw	linear head plus singular-value scales on a small LLM (not frozen), CMA-ES, discrete routing
 arXiv:2609.31989	yes (arXiv API)	Communication between Frozen Large Language Models via Prompt Optimization in a Referential Game (Anand, 2026)	agent-raw	frozen models, gradient-free, text space
+arXiv:2511.09149	yes (arXiv API)	Enabling Agents to Communicate Entirely in Latent Space (Du, 2025)	raw	receiver is trained; three-term loss; external audit finds no gain
+arXiv:2604.08335	yes (arXiv API)	Dead Weights, Live Signals: Feedforward Graphs of Frozen Language Models (Armstrong, 2026)	raw	backprop through frozen LLMs; no message-swap control on the task
 prior-art query 1	web search	zero-order optimization learned projection between two frozen LLMs latent communication without backpropagation	-	no exact match
 prior-art query 2	web search	SPSA OR MeZO model stitching OR latent communication OR cross-model adapter frozen forward-only	-	no exact match
 prior-art query 3	web search	evolution strategies OR zeroth-order train linear map aligning hidden states of two frozen LLMs	-	no exact match
