@@ -1,0 +1,24 @@
+identifier	resolved (API, 2026-12-18)	title (first author, year)	depth	used for
+arXiv:2501.14082	yes (arXiv API)	Communicating Activations Between Language Model Agents (Ramesh, 2025)	raw	closest prior work: learned linear W between two frozen models
+arXiv:2503.04429	yes (arXiv API)	Activation Space Interventions Can Be Transferred Between Large Language Models (Oozeer, 2025)	raw	affine vs autoencoder; cross-family depends on vocabulary
+arXiv:2303.03986	yes (arXiv API)	Multiplexed gradient descent (McCaughan, 2023)	raw	perturbation types approximately equivalent on XOR 2-2-1
+arXiv:2305.17333	yes (arXiv API)	Fine-Tuning Language Models with Just Forward Passes (Malladi, 2023)	raw	zeroth-order on LLMs; effective-rank bound; assumptions
+arXiv:1706.05125	yes (arXiv API)	Deal or No Deal? End-to-End Learning for Negotiation Dialogues (Lewis, 2017)	raw	divergence when both agents update; fixed agent; supervised interleave
+arXiv:2510.03215	lab note (library, 2026-11-24, not cross-read)	Cache-to-Cache (Fu, 2026)	lab note	trained KV-cache fuser between frozen models
+arXiv:2609.34754	lab note (library, 2026-11-24, not cross-read)	Draft-KV (Wu, 2026)	lab note	message-replacement audit of C2C and LatentMAS
+arXiv:2506.06609	yes (arXiv API)	Transferring Linear Features Across Language Models With Model Stitching (Chen, 2025)	agent	same-family, same-tokenizer stitching
+arXiv:2511.20639	yes (arXiv API)	Latent Collaboration in Multi-Agent Systems (Zou, 2025)	agent	LatentMAS mechanism; two thirds read
+arXiv:2411.02820	yes (web search, HTML opened)	DroidSpeak (Liu, 2024)	agent	KV-cache sharing, same base model
+arXiv:2310.06272	yes (arXiv API)	Let Models Speak Ciphers (Pham, 2023)	agent	weighted average of input embeddings
+arXiv:2412.06769	yes (arXiv API)	Training Large Language Models to Reason in a Continuous Latent Space (Hao, 2024)	agent	curriculum required
+arXiv:2405.07987	yes (arXiv API)	The Platonic Representation Hypothesis (Huh, 2024)	agent	neighbour-overlap metric; two thirds read
+arXiv:2106.07682	yes (arXiv API)	Revisiting Model Stitching to Compare Neural Representations (Bansal, 2021)	abstract	stitching in vision
+arXiv:1411.5908	yes (arXiv API)	Understanding image representations by measuring their equivariance and equivalence (Lenc, 2015)	abstract	stitching in vision
+DOI:10.1109/9.119632	yes (Crossref)	Multivariate stochastic approximation using a simultaneous perturbation gradient approximation (Spall, 1992)	not read (paywall)	SPSA
+DOI:10.1109/72.80205	yes (Crossref)	Model-free distributed learning (Dembo, 1990)	not read (paywall)	orthogonal perturbations
+arXiv:2609.31989	yes (arXiv API)	Communication between Frozen Large Language Models via Prompt Optimization in a Referential Game (Anand, 2026)	abstract	neighbour: frozen models, gradient-free, text space
+prior-art query 1	web search	zero-order optimization learned projection between two frozen LLMs latent communication without backpropagation	-	no exact match
+prior-art query 2	web search	SPSA OR MeZO model stitching OR latent communication OR cross-model adapter frozen forward-only	-	no exact match
+prior-art query 3	web search	evolution strategies OR zeroth-order train linear map aligning hidden states of two frozen LLMs	-	no exact match
+prior-art query 4	arXiv API	abs:zeroth-order AND abs:frozen AND (multi-agent OR communication OR stitching)	-	0 result
+prior-art query 5	arXiv API	(gradient-free OR zeroth-order OR evolution strategies OR SPSA) AND (latent communication OR model stitching OR cross-model OR between language models)	-	5 results, none exact
