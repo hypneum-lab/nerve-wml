@@ -1,8 +1,8 @@
 identifier	resolved (API, 2026-12-18)	title (first author, year)	depth	used for
-arXiv:2501.14082	yes (arXiv API)	Communicating Activations Between Language Model Agents (Ramesh, 2025)	raw	closest prior work: learned linear W between two frozen models
+arXiv:2501.14082	yes (arXiv API)	Communicating Activations Between Language Model Agents (Ramesh, 2025)	raw	closest prior work: training-free graft at layer 26; learned linear W by MSE; cross-family replacement without W
 arXiv:2503.04429	yes (arXiv API)	Activation Space Interventions Can Be Transferred Between Large Language Models (Oozeer, 2025)	raw	affine vs autoencoder; cross-family depends on vocabulary
 arXiv:2303.03986	yes (arXiv API)	Multiplexed gradient descent (McCaughan, 2023)	raw	perturbation types approximately equivalent on XOR 2-2-1
-arXiv:2305.17333	yes (arXiv API)	Fine-Tuning Language Models with Just Forward Passes (Malladi, 2023)	raw	zeroth-order on LLMs; effective-rank bound; assumptions
+arXiv:2305.17333	yes (arXiv API)	Fine-Tuning Language Models with Just Forward Passes (Malladi, 2023)	raw	zeroth-order on LLMs; effective-rank bound and its assumption; prompt ablation (table 5); LP-MeZO
 arXiv:1706.05125	yes (arXiv API)	Deal or No Deal? End-to-End Learning for Negotiation Dialogues (Lewis, 2017)	raw	divergence when both agents update; fixed agent; supervised interleave
 arXiv:2510.03215	lab note (library, 2026-11-24, not cross-read)	Cache-to-Cache (Fu, 2026)	lab note	trained KV-cache fuser between frozen models
 arXiv:2609.34754	lab note (library, 2026-11-24, not cross-read)	Draft-KV (Wu, 2026)	lab note	message-replacement audit of C2C and LatentMAS
@@ -16,9 +16,21 @@ arXiv:2106.07682	yes (arXiv API)	Revisiting Model Stitching to Compare Neural Re
 arXiv:1411.5908	yes (arXiv API)	Understanding image representations by measuring their equivariance and equivalence (Lenc, 2015)	abstract	stitching in vision
 DOI:10.1109/9.119632	yes (Crossref)	Multivariate stochastic approximation using a simultaneous perturbation gradient approximation (Spall, 1992)	not read (paywall)	SPSA
 DOI:10.1109/72.80205	yes (Crossref)	Model-free distributed learning (Dembo, 1990)	not read (paywall)	orthogonal perturbations
-arXiv:2609.31989	yes (arXiv API)	Communication between Frozen Large Language Models via Prompt Optimization in a Referential Game (Anand, 2026)	abstract	neighbour: frozen models, gradient-free, text space
+arXiv:2606.05516	yes (arXiv API)	Dominant-Layer ZO: A Single Layer Dominates Zeroth-Order Fine-Tuning of LLMs (Yu, 2026)	raw	layer effect more concentrated under ZO than FO, LLaMA2-7B
+arXiv:2310.15213	yes (arXiv API)	Function Vectors in Large Language Models (Todd, 2023)	raw	addition at the last token near one third of depth
+arXiv:2307.09458	yes (arXiv API)	Does Circuit Analysis Interpretability Scale? Evidence from Multiple Choice Capabilities in Chinchilla (Lieberum, 2023)	raw	letter answers at chance for the smaller models (table 1)
+arXiv:2303.14773	yes (arXiv API)	BlackVIP: Black-Box Visual Prompting for Robust Transfer Learning (Oh, 2023)	agent-raw	small module between two frozen vision models trained by SPSA
+arXiv:2403.13187	yes (arXiv API)	Evolutionary Optimization of Model Merging Recipes (Akiba, 2024)	agent-raw	layer routing between two frozen LLMs tuned by CMA-ES
+arXiv:2306.03082	yes (arXiv API)	InstructZero: Efficient Instruction Optimization for Black-Box Large Language Models (Chen, 2023)	agent-raw	soft prompt tuned by Bayesian optimisation, text channel
+arXiv:2612.02983	yes (arXiv API)	PreLat: Prefill States as Latent Messages Between Model Families (Lei, 2026)	agent-raw	message-swap audit of existing channels (appendix B)
+arXiv:2608.04893	yes (arXiv API)	When Does Latent Communication Pay? A Causal Audit of Relayed KV Caches in Multi-Agent LLMs (Cheng, 2026)	agent-raw	transfer when the task requires sender-only information
+arXiv:2611.36942	yes (arXiv API)	Are All Models Multimodal? Linear Bridges Connect Frozen Models Within, Not Outside, Their Training Subspaces (Kielian, 2026)	agent-raw	bridges between LLMs trained by gradient; valid only where fitted
+arXiv:2410.07698	yes (arXiv API)	Enhancing Zeroth-order Fine-tuning for Language Models with Low-rank Structures (Chen, 2024)	agent-raw	zeroth-order bound with explicit dimension
+arXiv:2512.04695	yes (arXiv API)	TRINITY: An Evolved LLM Coordinator (Xu, 2025)	lead	linear head on a frozen LLM hidden state tuned by CMA-ES
+arXiv:2609.31989	yes (arXiv API)	Communication between Frozen Large Language Models via Prompt Optimization in a Referential Game (Anand, 2026)	agent-raw	frozen models, gradient-free, text space
 prior-art query 1	web search	zero-order optimization learned projection between two frozen LLMs latent communication without backpropagation	-	no exact match
 prior-art query 2	web search	SPSA OR MeZO model stitching OR latent communication OR cross-model adapter frozen forward-only	-	no exact match
 prior-art query 3	web search	evolution strategies OR zeroth-order train linear map aligning hidden states of two frozen LLMs	-	no exact match
 prior-art query 4	arXiv API	abs:zeroth-order AND abs:frozen AND (multi-agent OR communication OR stitching)	-	0 result
 prior-art query 5	arXiv API	(gradient-free OR zeroth-order OR evolution strategies OR SPSA) AND (latent communication OR model stitching OR cross-model OR between language models)	-	5 results, none exact
+prior-art queries 6 to 40	web search, arXiv API, OpenReview, exa	run by three research agents on 2026-12-18; lists kept in the session reports, not in this file	-	no exact match
