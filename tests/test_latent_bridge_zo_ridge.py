@@ -77,10 +77,17 @@ def test_reduced_rank_matches_best_fitted_value_approximation():
     assert not torch.allclose(versions[1].weight, ridge.rank_versions(model, [1])[1].weight)
 
 
-def test_centred_reconstruction_mean_only():
+def test_held_out_reconstruction_can_be_worse_than_mean_only():
     mean = torch.tensor([100.0, 100.0], dtype=torch.float64)
-    y = mean + torch.tensor([[1.0, 0.0], [-1.0, 0.0], [0.0, 2.0], [0.0, -2.0]])
-    metrics = ridge.reconstruction(mean.expand_as(y), y, mean)
+    train_x = torch.tensor([[1.0, 0.0], [-1.0, 0.0], [0.0, 2.0], [0.0, -2.0]])
+    model = ridge.ridge_fit(train_x, mean + train_x, 1e-8)
+    held_out_x = train_x * 0.5
+    y = mean - held_out_x
+    torch.testing.assert_close(model.b, mean)
+    fitted = ridge.reconstruction(model.predict(held_out_x), y, model.b)
+    assert fitted["r2_centred"] == pytest.approx(-3)
+    assert fitted["cosine_centred"] == pytest.approx(-1)
+    metrics = ridge.reconstruction(model.b.expand_as(y), y, model.b)
     assert metrics["r2_centred"] == pytest.approx(0)
     assert metrics["cosine_centred"] == 0
     assert metrics["relative_error_uncentred"] < 0.02
@@ -152,9 +159,9 @@ def test_lambda_path_agrees_with_direct_ridge(width, regime):
     targets = {0: torch.randn(128, 3, generator=generator, dtype=torch.float64)}
     alphas = [0.01, 1.0, 100.0]
     selected = ridge.select_lambda(x, targets, split, 8, alphas)[0]
-    direct = []
+    direct, centred = [], []
     for alpha in alphas:
-        square_errors = []
+        square_errors, centred_square_errors = [], []
         by_template = regime == "seen_names"
         for fold in (
             split.inner_validation_templates if by_template else split.inner_validation_names
@@ -177,13 +184,19 @@ def test_lambda_path_agrees_with_direct_ridge(width, regime):
             xc = x[train] - x[train].mean(0)
             penalty = alpha * float(xc.square().sum() / width)
             model = ridge.ridge_fit(x[train], y[train], penalty)
-            error = ridge.reconstruction(model.predict(x[valid]), y[valid], model.b)[
-                "relative_error_uncentred"
-            ]
-            square_errors.append(error**2)
+            residual = (model.predict(x[valid]) - y[valid]).norm()
+            square_errors.append(float((residual / y[valid].norm()).square()))
+            centred_square_errors.append(float((residual / (y[valid] - model.b).norm()).square()))
         direct.append(float(np.sqrt(np.mean(square_errors))))
+        centred.append(float(np.sqrt(np.mean(centred_square_errors))))
     assert selected["inner_relative_errors"] == pytest.approx(direct)
-    best = int(np.argmin(direct))
+    assert selected["inner_relative_errors_centred"] == pytest.approx(centred)
+    best = int(np.argmin(centred))
+    original_best = int(np.argmin(direct))
+    assert selected["uncentred_argmin_alpha"] == alphas[original_best]
+    assert selected["lambda_selection_criterion"] == (
+        "centred" if original_best != best else "uncentred"
+    )
     assert selected["alpha"] == alphas[best]
     train = ridge.pair_indices(split.train_names, split.train_templates, 8, x.device)
     xc = x[train] - x[train].mean(0)
@@ -203,8 +216,26 @@ def test_lambda_edge_and_scale_invariance():
     assert scaled["alpha"] == original["alpha"]
     assert scaled["lambda"] == pytest.approx(original["lambda"] * 100)
     assert scaled["inner_relative_errors"] == pytest.approx(original["inner_relative_errors"])
+    assert scaled["inner_relative_errors_centred"] == pytest.approx(
+        original["inner_relative_errors_centred"]
+    )
     limited = ridge.select_lambda(x, y, split, 8, [1e-8, 1e-6, 1e-4])[0]
     assert limited["lambda_at_grid_edge"] == (limited["alpha"] in (1e-8, 1e-4))
+
+
+def test_lambda_selection_switches_only_when_centred_argmin_changes():
+    split = ridge.make_splits(16, 8, np.random.default_rng(42))["seen_names"][0]
+    generator = torch.Generator().manual_seed(8)
+    x = torch.randn(128, 3, generator=generator, dtype=torch.float64)
+    y = torch.randn(128, 2, generator=generator, dtype=torch.float64) + x[:, :2] * 0.3 + 10
+    selected = ridge.select_lambda(x, {0: y}, split, 8, ridge.ALPHAS)[0]
+    assert selected["uncentred_argmin_alpha"] == 10.0
+    assert selected["alpha"] == 100.0
+    assert selected["lambda_selection_criterion"] == "centred"
+    constant = ridge.select_lambda(x, {0: torch.ones_like(y)}, split, 8, ridge.ALPHAS)[0]
+    assert constant["inner_relative_errors_centred"] is None
+    assert constant["alpha"] == constant["uncentred_argmin_alpha"]
+    assert constant["lambda_selection_criterion"] == "uncentred"
 
 
 def test_source_has_exactly_one_name():
@@ -333,8 +364,19 @@ def test_logp_delta_and_name_cluster_contrast():
     assert summary["logp_correct"] == pytest.approx(expected)
     assert summary["delta_logp_vs_no_message"] == pytest.approx(expected + np.log(4))
     assert summary["delta_accuracy_vs_no_message"] == pytest.approx(2 / 3)
-    bad = ridge.summarize(deranged, baseline, rows, donor_names=[["Bob", "Bob", "Alice"]])
+    donor_baseline = torch.tensor([[0.0, 1, 0, 0], [0, 0, 1, 0], [1, 0, 0, 0]])
+    bad = ridge.summarize(deranged, donor_baseline, rows, donor_names=[["Bob", "Bob", "Alice"]])
     assert bad["donor_follow_rate"] == 1
+    assert bad["donor_follow_rate_no_message"] == pytest.approx(2 / 3)
+    across_draws = ridge.summarize(
+        mixed, donor_baseline, rows, donor_names=[["Bob", "Bob", "Alice"], ["Zoe", "Carol", "Zoe"]]
+    )
+    assert across_draws["rows"] == 3 and across_draws["draws"] == 2
+    assert across_draws["donor_present"] == 4
+    assert across_draws["donor_follow_rate"] == pytest.approx(3 / 4)
+    assert across_draws["donor_follow_rate_no_message"] == pytest.approx(3 / 4)
+    absent = ridge.summarize(deranged, baseline, rows, donor_names=[["Zoe"] * len(rows)])
+    assert absent["donor_follow_rate_no_message"] is None
     contrast = ridge.paired(intact, mixed, rows)
     assert contrast["accuracy"] == 0.5
     assert contrast["logp_correct"] == pytest.approx(1.0)
@@ -470,29 +512,70 @@ def test_fit_training_statistics_unchanged_under_test_mutation(tmp_path, regime)
     generator = torch.Generator().manual_seed(7)
     x = torch.randn(128, 10, generator=generator, dtype=torch.float64) + 10
     y = {0: torch.randn(128, 9, generator=generator, dtype=torch.float64) + 20}
-    before, vectors, _ = ridge.fit_source(c, x, y, splits, 16, np.random.default_rng(2))
-    split = splits[0]
-    train = ridge.pair_indices(split.train_names, split.train_templates, 8, x.device)
-    test = ridge.pair_indices(split.test_names, split.test_templates, 8, x.device)
-    # Mutate every excluded row except one untouched test probe. This includes
-    # held-out names on training templates and training names on held-out templates.
-    excluded = torch.ones(len(x), dtype=torch.bool)
-    excluded[train] = False
-    excluded[test[0]] = False
-    mutated_x, mutated_y = x.clone(), {0: y[0].clone()}
-    mutated_x[excluded] += 1e5
-    mutated_y[0][excluded] -= 2e5
-    after, mutated_vectors, _ = ridge.fit_source(
-        c, mutated_x, mutated_y, splits, 16, np.random.default_rng(2)
-    )
-    a, b = before[0][0], after[0][0]
-    for key in ("alpha", "lambda", "inner_relative_errors", "scale_diagnostics"):
-        assert a[key] == b[key]
-    for rank in c.ranks:
-        for method in ("reduced_rank", "svd_of_weight"):
-            assert a["ranks"][str(rank)][method]["train"] == b["ranks"][str(rank)][method]["train"]
-        index = split.test_names[0] * 4
-        torch.testing.assert_close(vectors[0, rank][index], mutated_vectors[0, rank][index])
+    permutations = ridge.training_derangements(splits, np.random.default_rng(2))
+    before, vectors, shuffled = ridge.fit_source(c, x, y, splits, 16, permutations)
+    for fold, split in enumerate(splits):
+        train = ridge.pair_indices(split.train_names, split.train_templates, 8, x.device)
+        test = ridge.pair_indices(split.test_names, split.test_templates, 8, x.device)
+        # Mutate every excluded row except one untouched test probe. This includes
+        # held-out names on training templates and training names on held-out templates.
+        excluded = torch.ones(len(x), dtype=torch.bool)
+        excluded[train] = False
+        excluded[test[0]] = False
+        mutated_x, mutated_y = x.clone(), {0: y[0].clone()}
+        mutated_x[excluded] += 1e5
+        mutated_y[0][excluded] -= 2e5
+        after, mutated_vectors, mutated_shuffled = ridge.fit_source(
+            c, mutated_x, mutated_y, splits, 16, permutations
+        )
+        a, b = before[0][fold], after[0][fold]
+        for key in (
+            "alpha", "lambda", "inner_relative_errors", "inner_relative_errors_centred",
+            "lambda_selection_criterion", "scale_diagnostics",
+        ):
+            assert a[key] == b[key]
+        for rank in c.ranks:
+            for method in ("reduced_rank", "svd_of_weight"):
+                assert (
+                    a["ranks"][str(rank)][method]["train"]
+                    == b["ranks"][str(rank)][method]["train"]
+                )
+            index = split.test_names[0] * 4
+            torch.testing.assert_close(vectors[0, rank][index], mutated_vectors[0, rank][index])
+            torch.testing.assert_close(shuffled[0, rank][index], mutated_shuffled[0, rank][index])
+
+
+def test_game_mean_only_is_fold_fitted_bias(tmp_path, monkeypatch):
+    c = config(tmp_path)
+    receiver, sender = ToyBackend(False), ToyBackend(True)
+    eligible = ridge.filter_names(receiver.tokenizer)
+    names = list(eligible)[:ridge.MIN_NAMES]
+    x_cache, y = ridge.capture_pairs(c, receiver, sender, names, {})
+    x = x_cache["name_last_token", 23]
+    original = ridge.score_vectors
+    captured = []
+
+    def record(receiver, carriers, vectors, layer):
+        captured.append((layer, vectors.clone()))
+        return original(receiver, carriers, vectors, layer)
+
+    monkeypatch.setattr(ridge, "score_vectors", record)
+    rng = np.random.default_rng(42)
+    all_splits = ridge.make_splits(len(names), len(c.templates), rng)
+    for regime, splits in all_splits.items():
+        captured.clear()
+        ridge.prepare_game(c, receiver, names, eligible, splits, y, rng, {})
+        for layer, vectors in captured[1::2]:
+            for split in splits:
+                train = ridge.pair_indices(
+                    split.train_names, split.train_templates, len(c.templates), x.device
+                )
+                model = ridge.ridge_fit(x[train], y[layer][train], 0.1)
+                indices = ridge.game_indices(split.test_names, x.device)
+                expected = model.b.to(vectors.dtype).expand_as(vectors[indices])
+                torch.testing.assert_close(vectors[indices], expected, rtol=0, atol=0)
+                if regime == "held_out_names":
+                    assert not torch.allclose(model.b, y[layer].double().mean(0))
 
 
 def test_smoke_end_to_end_and_controls(tmp_path: Path):
@@ -510,35 +593,50 @@ def test_smoke_end_to_end_and_controls(tmp_path: Path):
     }
     assert all(v == 0 for v in result["checks"]["question_invariance"]["max_errors"].values())
     assert result["checks"]["graft_suite"]["zero_change"] > 0
+    assert result["game_ranks"] == result["reconstruction_ranks"] == (8, "full")
+    assert result["map_weight_parameters"]["includes_bias"] is False
+    assert result["map_weight_parameters"]["includes_x_mean"] is False
     seed = result["per_seed"][0]
     assert seed["batched_forwards"] == 520
+    assert seed["fit_wall_time_seconds"] > 0
+    assert seed["forward_wall_time_seconds"] > 0
+    assert (
+        seed["fit_wall_time_seconds"] + seed["forward_wall_time_seconds"]
+        <= seed["wall_time_seconds"]
+    )
+    assert seed["batched_forwards_per_second"] == 520 / seed["forward_wall_time_seconds"]
     assert set(seed["regimes"]) == set(ridge.REGIMES)
     for regime, report in seed["regimes"].items():
         assert len(report["cells"]) == 4
         assert report["checks"]["raw_name_max_abs_error"] == 0
         assert report["checks"]["shifted_min_abs_error"] > 0
         assert report["checks"]["text_accuracy"] == 1
+        assert set(report["shared_controls"]) == {"0", "embed"}
         for cell in report["cells"]:
+            shared = report["shared_controls"][cell["shared_controls_ref"]]
+            assert cell["shared_controls_ref"] == str(cell["target_layer"])
+            assert set(shared) == {"native", "mean_only", "text", "no_message", "literal"}
+            assert shared["native"]["accuracy"] == shared["text"]["accuracy"] == 1
+            assert shared["mean_only"]["accuracy"] == shared["no_message"]["accuracy"] == 0.25
+            if regime == "held_out_names":
+                assert [fit["fold"] for fit in cell["held_out_name_folds"]] == list(range(4))
+                assert "seen_names_fit" not in cell
+            else:
+                assert "fold" not in cell["seen_names_fit"]
+                assert "held_out_name_folds" not in cell
             for rank, game in cell["game"].items():
                 assert set(game["conditions"]) == {
                     "intact",
                     "deranged",
                     "deranged_in_candidates",
-                    "native",
-                    "mean_only",
                     "shuffled_fit",
-                    "text",
-                    "no_message",
-                    "literal",
                 }
                 conditions = game["conditions"]
-                assert conditions["native"]["accuracy"] == conditions["text"]["accuracy"] == 1
-                assert (
-                    conditions["mean_only"]["accuracy"]
-                    == conditions["no_message"]["accuracy"]
-                    == 0.25
-                )
                 assert conditions["deranged"]["total"] == 1024
+                assert conditions["deranged"]["rows"] == 256
+                assert conditions["deranged"]["draws"] == 4
+                assert conditions["deranged_in_candidates"]["rows"] == 256
+                assert conditions["deranged_in_candidates"]["draws"] == 1
                 assert conditions["deranged_in_candidates"]["donor_present"] == 256
                 assert conditions["deranged_in_candidates"]["total"] == 256
                 assert len(game["paired_intact_minus_deranged"]["per_name_means"]) == 64
@@ -551,6 +649,7 @@ def test_smoke_end_to_end_and_controls(tmp_path: Path):
                     assert conditions["shuffled_fit"]["accuracy"] == pytest.approx(0.25, abs=0.07)
     partial = json.loads(Path(c.out + ".partial").read_text())
     assert partial["complete"] is False and partial["completed_seeds"] == [0]
+    assert partial["x_positive_control"] is None
     assert "in_progress" not in partial
     vocab.write_final(c.out, result)
     final = json.loads(Path(c.out).read_text())
@@ -576,6 +675,14 @@ def test_smoke_end_to_end_and_controls(tmp_path: Path):
     ]
     assert len(shared) == 2 * 256 * (3 + 2 * len(c.target_layers))
     assert all("fold" in r and "site" not in r and "rank" not in r for r in shared)
+    folds_by_row = {
+        (r["regime"], r["target"], r["template"]): r["fold"]
+        for r in shared if r["condition"] == "no_message"
+    }
+    for r in data:
+        if "site" in r:
+            assert r["rank"] in ("8", "full")
+            assert r["fold"] == folds_by_row[r["regime"], r["target"], r["template"]]
     assert len(
         {
             (
@@ -618,6 +725,70 @@ def test_text_accuracy_blocks_before_native(tmp_path):
     assert not partial["complete"]
 
 
+@pytest.mark.parametrize("condition", ["text", "native"])
+def test_all_seed_controls_block_before_fitting(tmp_path, monkeypatch, condition):
+    c = replace(config(tmp_path), seeds=(0, 1))
+    receiver, sender = ToyBackend(False), ToyBackend(True)
+    original = ridge.prepare_game
+    original_score = ridge.score_vectors
+    prepared = 0
+
+    def fail_last_game(*args, **kwargs):
+        nonlocal prepared
+        prepared += 1
+        if prepared == 4 and condition == "text":
+            with torch.no_grad():
+                head = receiver.model.head.weight
+                head[list(receiver.label_ids)] = head[list(receiver.label_ids)].roll(1, dims=0)
+        return original(*args, **kwargs)
+
+    def fail_last_native(receiver, carriers, vectors, layer):
+        logits = original_score(receiver, carriers, vectors, layer)
+        if prepared == 4 and condition == "native" and layer == 0:
+            return torch.zeros_like(logits)
+        return logits
+
+    monkeypatch.setattr(ridge, "prepare_game", fail_last_game)
+    monkeypatch.setattr(ridge, "score_vectors", fail_last_native)
+    monkeypatch.setattr(ridge, "fit_source", lambda *args: pytest.fail("fit before preflight"))
+    monkeypatch.setattr(ridge, "score_cell", lambda *args: pytest.fail("cell before preflight"))
+    message = "Text accuracy failed: 0.0" if condition == "text" else "Native accuracy failed at 0"
+    with pytest.raises(RuntimeError, match=message):
+        ridge.run_ridge_bridge(c, receiver, sender)
+    partial = json.loads(Path(c.out + ".partial").read_text())
+    assert prepared == 4
+    assert partial["completed_seeds"] == []
+    assert partial["x_positive_control"] is None
+    assert partial["failure"]["step"] == "seed 1 seen_names shared controls"
+    checks = partial["in_progress"]["regimes"]["seen_names"]["checks"]
+    if condition == "text":
+        assert checks["text_accuracy"] == 0
+    else:
+        assert checks["text_accuracy"] == 1
+        assert checks["native_accuracy"]["0"] == 0.25
+
+
+def test_embed_native_accuracy_is_recorded_but_nonblocking(tmp_path, monkeypatch):
+    c = config(tmp_path)
+    receiver, sender = ToyBackend(False), ToyBackend(True)
+    eligible = ridge.filter_names(receiver.tokenizer)
+    names = list(eligible)[:ridge.MIN_NAMES]
+    _, y = ridge.capture_pairs(c, receiver, sender, names, {})
+    original = ridge.score_vectors
+
+    def zero_embed(receiver, carriers, vectors, layer):
+        logits = original(receiver, carriers, vectors, layer)
+        return torch.zeros_like(logits) if layer == "embed" else logits
+
+    monkeypatch.setattr(ridge, "score_vectors", zero_embed)
+    rng = np.random.default_rng(42)
+    splits = ridge.make_splits(len(names), len(c.templates), rng)["held_out_names"]
+    checks = {}
+    ridge.prepare_game(c, receiver, names, eligible, splits, y, rng, checks)
+    assert checks["text_accuracy"] == checks["native_accuracy"]["0"] == 1
+    assert checks["native_accuracy"]["embed"] == 0.25
+
+
 def test_existing_rows_output_stops_before_model_load(tmp_path, monkeypatch):
     c = config(tmp_path, rows=True)
     Path(c.rows_out).touch()
@@ -647,7 +818,10 @@ def test_partial_rows_have_only_completed_seed_markers(tmp_path, monkeypatch):
     original = ridge.score_cell
 
     def fail_on_second_seed(receiver, game, layer, vectors, shuffled, context, output):
-        if context["seed"] == 1:
+        if (
+            context["seed"] == 1 and context["regime"] == "seen_names"
+            and context["site"] == "final_token"
+        ):
             raise RuntimeError("Injected scoring failure")
         return original(receiver, game, layer, vectors, shuffled, context, output)
 
@@ -657,6 +831,10 @@ def test_partial_rows_have_only_completed_seed_markers(tmp_path, monkeypatch):
     partial = json.loads(Path(c.out + ".partial").read_text())
     assert partial["rows_partial"] is True
     assert partial["completed_seeds"] == [0]
+    assert partial["x_positive_control"] is None
+    assert partial["x_positive_control_by_sender_block"] == {
+        "23": [{"seed": 0, "accuracy": 1.0, "holds": True}]
+    }
     assert partial["in_progress"]["seed"] == 1
     with gzip.open(c.rows_out, "rt") as stream:
         records = [json.loads(line) for line in stream]

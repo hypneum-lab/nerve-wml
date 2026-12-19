@@ -266,11 +266,15 @@ def reduced_rank_versions(
 ) -> dict[Rank, Ridge]:
     """Project W on its output (right) side onto the fitted-value singular subspace."""
     fitted = (train_x.double() - model.x_mean) @ model.weight
-    _, _, vh = torch.linalg.svd(fitted, full_matrices=False)
+    _, basis = torch.linalg.eigh(fitted.T @ fitted)
+    # Match the number of right vectors returned by a thin fitted-value SVD.
+    basis = basis[:, -min(fitted.shape):]
     return {
         rank: model
         if rank == "full"
-        else replace(model, weight=(model.weight @ vh[:rank].T) @ vh[:rank])
+        else replace(
+            model, weight=(model.weight @ basis[:, -rank:]) @ basis[:, -rank:].T
+        )
         for rank in ranks
     }
 
@@ -358,6 +362,8 @@ def select_lambda(
     widths = [v.shape[1] for v in targets.values()]
     y = torch.cat(list(targets.values()), dim=1)
     errors = torch.zeros((len(alphas), len(widths)), device=x.device, dtype=torch.float64)
+    centred_errors = torch.zeros_like(errors)
+    centred_defined = torch.ones(len(widths), device=x.device, dtype=torch.bool)
     for fold in folds:
         rest = [i for i in pool if i not in fold]
         if by_template:
@@ -379,15 +385,27 @@ def select_lambda(
             eigen, basis = torch.linalg.eigh(a.T @ a)
             left, right = validation_x @ basis, basis.T @ (a.T @ b)
         eigen = eigen.clamp_min(0)
+        norms = torch.stack([truth.square().sum() for truth in validation_y.split(widths, dim=1)])
+        centred_norms = torch.stack(
+            [truth.square().sum() for truth in (validation_y - ym).split(widths, dim=1)]
+        )
+        centred_defined &= centred_norms > 0
+        centred_norms = torch.where(centred_norms > 0, centred_norms, 1)
         for i, alpha in enumerate(alphas):
             penalty = alpha * scale
             residual = (left / (eigen + penalty)) @ right + ym - validation_y
-            for j, (delta, truth) in enumerate(
-                zip(residual.split(widths, dim=1), validation_y.split(widths, dim=1), strict=True)
-            ):
-                errors[i, j] += delta.square().sum() / truth.square().sum()
+            squared = torch.stack([delta.square().sum() for delta in residual.split(widths, dim=1)])
+            errors[i] += squared / norms
+            centred_errors[i] += squared / centred_norms
     errors = (errors / len(folds)).sqrt()
-    best = errors.argmin(dim=0).tolist()
+    centred_errors = (centred_errors / len(folds)).sqrt()
+    uncentred_best = errors.argmin(dim=0).tolist()
+    centred_best = centred_errors.argmin(dim=0).tolist()
+    defined = centred_defined.tolist()
+    best = [
+        c if valid else u
+        for c, u, valid in zip(centred_best, uncentred_best, defined, strict=True)
+    ]
     train = pair_indices(split.train_names, split.train_templates, n_templates, x.device)
     scale = lambda_scale(x[train])
     return {
@@ -397,6 +415,11 @@ def select_lambda(
             "lambda_scale": scale,
             "lambda_at_grid_edge": best[j] in (0, len(alphas) - 1),
             "inner_relative_errors": errors[:, j].tolist(),
+            "inner_relative_errors_centred": centred_errors[:, j].tolist() if defined[j] else None,
+            "lambda_selection_criterion": (
+                "centred" if best[j] != uncentred_best[j] else "uncentred"
+            ),
+            "uncentred_argmin_alpha": alphas[uncentred_best[j]],
         }
         for j, layer in enumerate(targets)
     }
@@ -519,6 +542,7 @@ def capture_pairs(
 @dataclass(frozen=True)
 class Game:
     rows: list[Episode]
+    folds: list[int]
     carriers: list[vocab.TokenBatch]
     controls: dict[str, Tensor]
     native: dict[Layer, Tensor]
@@ -606,7 +630,7 @@ def summarize(
     """Aggregate one or multiple conditions over identical recipient rows."""
     if logits.ndim == 2:
         logits = logits[None]
-    _, base_correct, base_logp = row_metrics(baseline, rows)
+    base_predicted, base_correct, base_logp = row_metrics(baseline, rows)
     predictions, correct, logp = zip(*(row_metrics(part, rows) for part in logits), strict=True)
     predicted, accuracy, logp_correct = map(torch.stack, (predictions, correct, logp))
     result = {
@@ -631,11 +655,15 @@ def summarize(
         )
         present = donor_labels >= 0
         chosen = int(((predicted == donor_labels) & present).sum())
+        baseline_chosen = int(((base_predicted == donor_labels) & present).sum())
         total = int(present.sum())
         result.update(
+            rows=len(rows),
+            draws=len(logits),
             donor_present=total,
             donor_chosen=chosen,
             donor_follow_rate=chosen / total if total else None,
+            donor_follow_rate_no_message=baseline_chosen / total if total else None,
         )
     return result
 
@@ -670,6 +698,7 @@ def write_rows(
     baseline: Tensor,
     rows: Sequence[Episode],
     donors: Sequence[str] | None = None,
+    folds: Sequence[int] | None = None,
 ):
     if output is None:
         return
@@ -695,6 +724,8 @@ def write_rows(
         }
         if donors is not None:
             record["donor"] = donors[i]
+        if folds is not None:
+            record["fold"] = folds[i]
         output.write(json.dumps(record, allow_nan=False) + "\n")
 
 
@@ -777,9 +808,39 @@ def prepare_game(
         means[layer] = score_vectors(receiver, carriers, mean_vectors, layer)
         accuracy = float(row_metrics(native[layer], rows)[1].mean())
         checks["native_accuracy"][str(layer)] = accuracy
-        if layer in (0, "embed") and accuracy < 0.95:
+        if layer == 0 and accuracy < 0.95:
             raise RuntimeError(f"Native accuracy failed at {layer}: {accuracy}")
-    return Game(rows, carriers, controls, native, means, donors, candidate_donors)
+    folds_by_name = {
+        name: fold for fold, split in enumerate(splits) for name in split.test_names
+    }
+    folds = [folds_by_name[i // N_LABELS] for i in range(len(rows))]
+    return Game(rows, folds, carriers, controls, native, means, donors, candidate_donors)
+
+
+def training_derangements(splits: Sequence[Split], rng: np.random.Generator):
+    return [derangements(split.train_names, rng, 1)[0] for split in splits]
+
+
+def fit_source_models(train_x, targets, train, shuffled_train, selection):
+    """Share the regularized solve across targets with the same penalty."""
+    groups = {}
+    for layer in targets:
+        groups.setdefault(selection[layer]["lambda"], []).append(layer)
+    for penalty, layers in groups.items():
+        parts = [
+            targets[layer][indices]
+            for layer in layers
+            for indices in (train, shuffled_train)
+        ]
+        joint = ridge_fit(train_x, torch.cat(parts, dim=1), penalty)
+        widths = [part.shape[1] for part in parts]
+        models = [
+            Ridge(weight, joint.x_mean, bias)
+            for weight, bias in zip(
+                joint.weight.split(widths, dim=1), joint.b.split(widths), strict=True
+            )
+        ]
+        yield from zip(layers, models[::2], models[1::2], strict=True)
 
 
 def fit_source(
@@ -788,7 +849,7 @@ def fit_source(
     y: dict[Layer, Tensor],
     splits: Sequence[Split],
     n_names: int,
-    rng: np.random.Generator,
+    permutations: Sequence[dict[int, int]],
 ):
     """Fit each outer split independently and assemble out-of-fold game vectors."""
     n_templates = len(config.templates)
@@ -799,24 +860,21 @@ def fit_source(
         for r in GAME_RANKS
     }
     shuffled = {key: torch.empty_like(value) for key, value in predictions.items()}
-    for fold, split in enumerate(splits):
+    for fold, (split, permutation) in enumerate(zip(splits, permutations, strict=True)):
         train = pair_indices(split.train_names, split.train_templates, n_templates, x.device)
         test = pair_indices(split.test_names, split.test_templates, n_templates, x.device)
         game = game_indices(split.test_names, x.device)
         train_x, test_x = x[train], x[test]
         selection = select_lambda(x, y, split, n_templates, config.alphas)
-        permutation = derangements(split.train_names, rng, 1)[0]
         shuffled_train = pair_indices(
             [permutation[n] for n in split.train_names],
             split.train_templates,
             n_templates,
             x.device,
         )
-        for layer, target in y.items():
+        for layer, model, bad in fit_source_models(train_x, y, train, shuffled_train, selection):
+            target = y[layer]
             train_y, test_y = target[train], target[test]
-            penalty = selection[layer]["lambda"]
-            model = ridge_fit(train_x, train_y, penalty)
-            bad = ridge_fit(train_x, target[shuffled_train], penalty)
             versions = reduced_rank_versions(model, train_x, config.ranks)
             svd_versions = rank_versions(model, config.ranks)
             bad_versions = reduced_rank_versions(bad, train_x, GAME_RANKS)
@@ -832,6 +890,9 @@ def fit_source(
                     ("reduced_rank", version),
                     ("svd_of_weight", svd_versions[rank]),
                 ):
+                    if rank == "full" and method == "svd_of_weight":
+                        metrics[str(rank)][method] = metrics[str(rank)]["reduced_rank"]
+                        continue
                     metrics[str(rank)][method] = {
                         part: {
                             **reconstruction(fitted.predict(inputs), truth, model.b),
@@ -874,9 +935,6 @@ def score_cell(
     candidate_names = [game.rows[i].target for i in game.candidate_donors]
     baseline = game.controls["no_message"]
     conditions = {
-        **game.controls,
-        "native": game.native[layer],
-        "mean_only": game.mean_only[layer],
         "intact": intact,
         "shuffled_fit": bad,
     }
@@ -885,10 +943,11 @@ def score_cell(
     summary["deranged_in_candidates"] = summarize(
         candidate, baseline, game.rows, donor_names=[candidate_names]
     )
-    write_rows(output, context, "intact", intact, baseline, game.rows)
-    write_rows(output, context, "shuffled_fit", bad, baseline, game.rows)
+    write_rows(output, context, "intact", intact, baseline, game.rows, folds=game.folds)
+    write_rows(output, context, "shuffled_fit", bad, baseline, game.rows, folds=game.folds)
     write_rows(
-        output, context, "deranged_in_candidates", candidate, baseline, game.rows, candidate_names
+        output, context, "deranged_in_candidates", candidate, baseline, game.rows,
+        candidate_names, game.folds,
     )
     for i, value in enumerate(deranged):
         write_rows(
@@ -899,6 +958,7 @@ def score_cell(
             baseline,
             game.rows,
             donor_names[i],
+            game.folds,
         )
     return {
         "conditions": summary,
@@ -975,7 +1035,7 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
     if receiver.device != sender.device:
         raise ValueError("Sender and receiver must share a run device")
     result = {
-        "schema_version": 2,
+        "schema_version": 3,
         "complete": False,
         "config": asdict(config),
         "code_sha256": code_sha256(),
@@ -983,7 +1043,7 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
         "completed_seeds": [],
         "per_seed": [],
         "rows_partial": False,
-        "x_positive_control": False,
+        "x_positive_control": None,
         "x_positive_control_by_sender_block": {str(layer): [] for layer in config.sender_layers},
         "x_positive_control_threshold": 0.9,
         "reading_notes": (
@@ -1011,22 +1071,33 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
             "scored in the game to bound forwards; "
             "all configured ranks are measured for reconstruction using both methods. In the game "
             "W_r = W V_r V_r^T, projecting on the right (receiver/output side) with the top right "
-            "singular vectors of the centred outer training fitted values Xc W. Plain SVD of W "
+            "singular vectors of the centred outer training fitted values Xc W, not reduced-rank "
+            "ridge regression in the sense of the augmented-matrix estimator. Plain SVD of W "
             "is a reconstruction-only comparison. At embed, native is identical to literal-name "
-            "embedding replacement because the target is the receiver's embedding row. Raw "
+            "embedding replacement within the identity tolerance because the target is the "
+            "receiver's embedding row. Its accuracy is recorded and non-blocking; text and "
+            "block-0 native accuracy are checked for every seed and regime before fitting. Raw "
             "embedding replacement is the literal/text check; no norm rescaling is applied. "
             "Relative reconstruction "
             "error is Frobenius residual / target norm; cosine is mean rowwise cosine. Centred "
             "R2 and cosine use the outer training target mean, including for mean-only. "
+            "Mean-only R2 = 0 by construction, not an empirical result. "
             "Zero centred target norm gives undefined R2 (null); zero-vector cosine is zero. "
             "Scale diagnostics use population standard deviations on outer training rows. "
             "Inner validation (names for held_out_names, templates for seen_names) minimizes RMS "
-            "fold uncentred relative error, with lambda = alpha * trace(Xc^T Xc) / d computed "
-            "from each corresponding training partition. The paired contrast averages four "
-            "derangements per recipient before clustering by name. They are distinct shifts of one "
-            "random order within each fold, not independent. Donor-follow for these has few "
+            "fold uncentred relative error unless RMS fold centred relative error changes "
+            "the argmin, in which case the centred argmin is selected and the criterion recorded. "
+            "Centred error uses the inner training target mean; it is undefined (null) if any "
+            "validation fold has zero centred target norm. Lambda = alpha * trace(Xc^T Xc) / d "
+            "is computed from each corresponding training partition. The paired contrast averages "
+            "four derangements per recipient before clustering by name. They are distinct shifts "
+            "of one random order within each fold, not independent. Donor-follow for these has few "
             "eligible rows; deranged_in_candidates draws one donor from the three distractors "
-            "on every row. "
+            "on every row. Donor-follow rates for no_message use the same recipient rows and "
+            "eligible donor positions as the corresponding deranged condition. Shared controls "
+            "are stored in each seed's regime report, keyed by target_layer; cells refer to them "
+            "via shared_controls_ref. Forward time measures synchronized model forwards; "
+            "fit time includes the fit, rank projections and reconstruction diagnostics. "
             "Logp is conditional on the four label logits (natural logarithm)."
         ),
         "labels": episodes.LABELS,
@@ -1034,7 +1105,7 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
         "sites": vocab.SITES,
         "sender_layers": config.sender_layers,
         "target_layers": config.target_layers,
-        "ranks": config.ranks,
+        "reconstruction_ranks": config.ranks,
         "game_ranks": GAME_RANKS,
         "alpha_grid": config.alphas,
         "game_templates_per_name": N_LABELS,
@@ -1042,15 +1113,31 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
         "deranged_in_candidates_k": 1,
         "expected_control_floor": 0.25,
         "native_accuracy_threshold": 0.95,
+        "native_accuracy_threshold_layers": [0],
         "text_accuracy_threshold": 0.95,
         "layer_convention": "zero-based raw block output",
     }
     start = time.perf_counter()
     count = 0
+    forward_seconds = 0.0
+    forward_start = 0.0
 
-    def increment(_module, _args):
-        nonlocal count
+    def synchronize():
+        if receiver.device.type == "cuda":
+            torch.cuda.synchronize(receiver.device)
+        elif receiver.device.type == "mps":
+            torch.mps.synchronize()
+
+    def begin_forward(_module, _args):
+        nonlocal count, forward_start
         count += 1
+        synchronize()
+        forward_start = time.perf_counter()
+
+    def end_forward(_module, _args, _output):
+        nonlocal forward_seconds
+        synchronize()
+        forward_seconds += time.perf_counter() - forward_start
 
     handles = []
     step = "tokenizer"
@@ -1077,10 +1164,14 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
         sender_width = result["models"]["sender"]["width"]
         receiver_width = result["models"]["receiver"]["width"]
         result["map_weight_parameters"] = {
-            str(rank): sender_width * receiver_width
-            if rank == "full"
-            else min(rank, sender_width, receiver_width) * (sender_width + receiver_width)
-            for rank in config.ranks
+            "includes_bias": False,
+            "includes_x_mean": False,
+            "by_rank": {
+                str(rank): sender_width * receiver_width
+                if rank == "full"
+                else min(rank, sender_width, receiver_width) * (sender_width + receiver_width)
+                for rank in config.ranks
+            },
         }
         plan = planned_forwards(config, len(names), len(receiver.blocks))
         result["planned_batched_forwards"] = plan
@@ -1094,14 +1185,15 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
         result["checks"][step] = {"relative_tolerance": SOLVER_TOL, **solver}
         if any(not math.isfinite(error) or error > SOLVER_TOL for error in solver.values()):
             raise RuntimeError(f"Ridge planted-map recovery failed: {solver}")
-        handles = [
-            model.register_forward_pre_hook(increment) for model in (receiver.model, sender.model)
-        ]
+        for model in (receiver.model, sender.model):
+            handles.append(model.register_forward_pre_hook(begin_forward))
+            handles.append(model.register_forward_hook(end_forward))
         step = "graft_suite"
         check_graft_suite(receiver, names, result["checks"])
         step = "capture_pairs"
         x_cache, y_cache = capture_pairs(config, receiver, sender, names, result["checks"])
         result["shared_batched_forwards"] = count
+        result["shared_forward_wall_time_seconds"] = forward_seconds
         result["shared_wall_time_seconds"] = time.perf_counter() - start
         if count != plan["shared_capture"] + plan["shared_graft_checks"]:
             raise RuntimeError(f"Shared forward count differs from plan: {count}")
@@ -1112,9 +1204,10 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
         )
         with rows_context as output:
             result["rows_partial"] = output is not None
+            prepared = {}
             for seed in config.seeds:
-                step = f"seed {seed}"
                 seed_start, seed_count = time.perf_counter(), count
+                seed_forward_start = forward_seconds
                 rng = np.random.default_rng(seed)
                 splits = make_splits(len(names), len(config.templates), rng)
                 report = {
@@ -1123,7 +1216,9 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
                     "regimes": {},
                 }
                 result["in_progress"] = report
+                games, permutations = {}, {}
                 for regime in REGIMES:
+                    step = f"seed {seed} {regime} shared controls"
                     regime_report = {
                         "splits": [split_report(s, names) for s in splits[regime]],
                         "checks": {},
@@ -1140,13 +1235,54 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
                         rng,
                         regime_report["checks"],
                     )
+                    games[regime] = game
+                    # Preserve the original RNG order, including training shuffles
+                    # between the candidate draws of the two regimes.
+                    permutations[regime] = {
+                        key: training_derangements(splits[regime], rng) for key in x_cache
+                    }
+                    baseline = game.controls["no_message"]
+                    common = {
+                        key: summarize(logits, baseline, game.rows)
+                        for key, logits in game.controls.items()
+                    }
+                    regime_report["shared_controls"] = {
+                        str(target): {
+                            **common,
+                            "native": summarize(game.native[target], baseline, game.rows),
+                            "mean_only": summarize(game.mean_only[target], baseline, game.rows),
+                        }
+                        for target in config.target_layers
+                    }
+                report.update(
+                    wall_time_seconds=time.perf_counter() - seed_start,
+                    forward_wall_time_seconds=forward_seconds - seed_forward_start,
+                    batched_forwards=count - seed_count,
+                    fit_wall_time_seconds=0.0,
+                )
+                prepared[seed] = (splits, report, games, permutations)
+            for seed in config.seeds:
+                seed_start, seed_count = time.perf_counter(), count
+                seed_forward_start = forward_seconds
+                splits, report, games, permutations = prepared.pop(seed)
+                result["in_progress"] = report
+                positive_controls = {}
+                for regime in REGIMES:
+                    step = f"seed {seed} {regime} cells"
+                    regime_report = report["regimes"][regime]
+                    game = games[regime]
                     write_shared_rows(
                         output, {"seed": seed, "regime": regime}, game, splits[regime]
                     )
                     for (site, layer), x in x_cache.items():
+                        synchronize()
+                        fit_start = time.perf_counter()
                         records, predictions, shuffled = fit_source(
-                            config, x, y_cache, splits[regime], len(names), rng
+                            config, x, y_cache, splits[regime], len(names),
+                            permutations[regime][site, layer],
                         )
+                        synchronize()
+                        report["fit_wall_time_seconds"] += time.perf_counter() - fit_start
                         for target in config.target_layers:
                             context = {
                                 "seed": seed,
@@ -1155,7 +1291,14 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
                                 "sender_layer": layer,
                                 "target_layer": target,
                             }
-                            cell = {**context, "fit_folds": records[target], "game": {}}
+                            cell = {**context, "shared_controls_ref": str(target), "game": {}}
+                            if regime == "held_out_names":
+                                cell["held_out_name_folds"] = records[target]
+                            else:
+                                cell["seen_names_fit"] = {
+                                    key: value for key, value in records[target][0].items()
+                                    if key != "fold"
+                                }
                             regime_report["cells"].append(cell)
                             for rank in GAME_RANKS:
                                 cell["game"][str(rank)] = score_cell(
@@ -1164,7 +1307,7 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
                                     target,
                                     predictions[(target, rank)],
                                     shuffled[(target, rank)],
-                                    {**context, "rank": rank},
+                                    {**context, "rank": str(rank)},
                                     output,
                                 )
                                 if (
@@ -1176,24 +1319,26 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
                                     accuracy = cell["game"][str(rank)]["conditions"]["intact"][
                                         "accuracy"
                                     ]
-                                    result["x_positive_control_by_sender_block"][str(layer)].append(
-                                        {
-                                            "seed": seed,
-                                            "accuracy": accuracy,
-                                            "holds": accuracy >= 0.9,
-                                        }
-                                    )
-                elapsed = time.perf_counter() - seed_start
-                forwards = count - seed_count
+                                    positive_controls[str(layer)] = {
+                                        "seed": seed,
+                                        "accuracy": accuracy,
+                                        "holds": accuracy >= 0.9,
+                                    }
+                elapsed = report["wall_time_seconds"] + time.perf_counter() - seed_start
+                forwards = report["batched_forwards"] + count - seed_count
+                forward_elapsed = (
+                    report["forward_wall_time_seconds"] + forward_seconds - seed_forward_start
+                )
                 report.update(
                     wall_time_seconds=elapsed,
+                    forward_wall_time_seconds=forward_elapsed,
                     batched_forwards=forwards,
-                    batched_forwards_per_second=forwards / elapsed,
+                    batched_forwards_per_second=forwards / forward_elapsed,
                 )
                 if forwards != plan["per_seed"]:
                     raise RuntimeError(f"Seed forward count differs from plan: {forwards}")
                 print(
-                    f"Seed {seed}: {forwards} batched forwards, {forwards / elapsed:.3f}/s",
+                    f"Seed {seed}: {forwards} batched forwards, {forwards / forward_elapsed:.3f}/s",
                     flush=True,
                 )
                 if output:
@@ -1201,6 +1346,8 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
                     output.flush()
                 result["per_seed"].append(report)
                 result["completed_seeds"].append(seed)
+                for layer, positive_control in positive_controls.items():
+                    result["x_positive_control_by_sender_block"][layer].append(positive_control)
                 del result["in_progress"]
                 write_partial(config.out, result)
         result["rows_partial"] = False
