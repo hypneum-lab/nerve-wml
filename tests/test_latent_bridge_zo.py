@@ -588,3 +588,14 @@ def test_qwen2_left_padding_offline(tmp_path: Path) -> None:
     checks = check_grafts(backend.blocks, prepared)
     assert checks.transplant_error <= 1e-4
     assert checks.capture_errors[0] <= 1e-4
+
+
+def test_check_forward_tolerates_float32_mass_rounding() -> None:
+    from experiments.latent_bridge_zo.graft import MASS_ATOL, ForwardResult, check_forward
+
+    logits = torch.zeros(2, 4)
+    check_forward(ForwardResult(logits, torch.tensor([1.0000038, 0.5])))
+    with pytest.raises(ValueError, match="probability mass"):
+        check_forward(ForwardResult(logits, torch.tensor([1.0 + 10 * MASS_ATOL, 0.5])))
+    with pytest.raises(ValueError, match="probability mass"):
+        check_forward(ForwardResult(logits, torch.tensor([float("nan"), 0.5])))

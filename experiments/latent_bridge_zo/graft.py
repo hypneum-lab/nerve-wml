@@ -28,6 +28,9 @@ class PreparedBatch:
 
 MODES = ("replace", "add_norm")
 IDENTITY_ATOL = 1e-4
+# exp(logsumexp(labels) - logsumexp(vocabulary)) in float32 can land a few
+# ulp above 1 when the four labels hold nearly all the mass.
+MASS_ATOL = 1e-4
 
 
 def _hidden(output: object) -> Tensor:
@@ -46,7 +49,7 @@ def check_forward(result: ForwardResult) -> None:
     mass = result.label_mass
     if (
         mass.shape != (logits.shape[0],) or not torch.isfinite(mass).all()
-        or torch.any((mass < 0) | (mass > 1))
+        or torch.any((mass < 0) | (mass > 1 + MASS_ATOL))
     ):
         raise ValueError("Expected finite label probability mass in [0, 1] for every row")
 
