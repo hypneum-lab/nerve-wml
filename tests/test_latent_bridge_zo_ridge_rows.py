@@ -170,6 +170,7 @@ def test_full_analysis_and_name_clustered_se(tmp_path):
     result = analysis.analyze(rows, summary)
     assert result["cross_check"] == {
         "cells_compared": 32,
+        "conditions_compared": 32,
         "shared_controls_compared": 40,
         "mismatches": 0,
         "details": [],
@@ -538,3 +539,258 @@ def test_per_name_sorted_by_paired_logp():
         cell.add_pair(0, name, analysis.name_bins(name, ["Mary"]), (1, delta, 0.0))
     report = cell.report({}, {(0, PRIMARY[0]): []})
     assert [entry["name"] for entry in report["per_name"]] == ["Mira", "Lara", "Mara"]
+
+
+def write_modern_fixture(tmp_path, rank="full"):
+    rows, path, summary, records = write_fixture(tmp_path)
+    summary.update(
+        schema_version=4,
+        config={
+            "sites": ["name_last_token"],
+            "sender_layer_filter": [11],
+            "target_layer_filter": [0],
+            "game_ranks": [rank],
+        },
+    )
+    modern = []
+    for row in records:
+        if "site" not in row:
+            modern.append(row)
+        elif row["sender_layer"] == 11:
+            for mode in analysis.MODES:
+                copy = {**row, "rank": str(rank), "selection_mode": mode}
+                if mode == "game" and row["target"] == "Mira" and row["condition"] == "intact":
+                    copy.update(
+                        predicted_label=row["correct_label"],
+                        correct=True,
+                        logp_correct=row["logp_correct"] + 2,
+                    )
+                if mode == "game" and row["target"] == "Mira" and row.get("derangement") == 0:
+                    copy.update(predicted_label=row["correct_label"], correct=True)
+                modern.append(copy)
+    for seed in summary["per_seed"]:
+        for regime, data in seed["regimes"].items():
+            cell = data["cells"][0]
+            data["cells"] = [cell]
+            game = {str(rank): cell["game"]["full"]}
+            cell["game"] = "selection_modes.reconstruction.game"
+            cell["selection_modes"] = {}
+            for index, mode in enumerate(analysis.MODES):
+                report = {"game": json.loads(json.dumps(game))}
+                if mode == "game":
+                    for condition in ("intact", "deranged"):
+                        report["game"][str(rank)]["conditions"][condition]["correct"] += 1
+                if regime == "seen_names":
+                    report["seen_names_fit"] = {"alpha": 10**index}
+                else:
+                    report["held_out_name_folds"] = [
+                        {"fold": i, "alpha": 10 ** (index + i)} for i in range(len(data["splits"]))
+                    ]
+                cell["selection_modes"][mode] = report
+    write_rows(rows, modern)
+    path.write_text(json.dumps(summary))
+    return rows, path, summary
+
+
+def test_two_mode_reports(tmp_path):
+    rows, path, _ = write_modern_fixture(tmp_path)
+    result = analysis.analyze(rows, path)
+    assert result["cross_check"]["passed"]
+    assert result["cross_check"]["cells_compared"] == 32
+    assert result["cross_check"]["conditions_compared"] == 32
+    assert len(result["cells"]) == 4
+    cell = get_cell(result, (*PRIMARY, "game"))
+    counts = cell["label_accuracy"]
+    expected = {
+        "intact": (2, 3),
+        "shuffled_fit": (0, 3),
+        "deranged": (2, 12),
+        "deranged_in_candidates": (0, 3),
+        "native": (3, 3),
+        "text": (3, 3),
+        "no_message": (0, 3),
+    }
+    for condition, (correct, total) in expected.items():
+        assert counts[condition]["not_A"] == {
+            "correct": correct,
+            "total": total,
+            "accuracy": correct / total,
+        }
+        labels = counts[condition]["by_correct_label"]
+        assert labels["D"]["accuracy"] is None
+        assert labels["A"]["total"] == (8 if condition == "deranged" else 2)
+    assert counts["intact"]["by_correct_label"]["B"]["accuracy"] == 0.5
+    # Mira gains 3/4 over the pooled draws and 1 over no-message. Mara gains 0.
+    assert cell["not_A_intact_minus"] == {
+        "deranged": {"mean": 3 / 8, "se": pytest.approx(3 / 8), "n_names": 2},
+        "no_message": {"mean": 0.5, "se": 0.5, "n_names": 2},
+    }
+    contrast = result["selection_mode_comparisons"][0]
+    assert contrast["game_minus_reconstruction"] == {
+        "accuracy": {"mean": 0.5, "se": 0.5, "n_names": 2},
+        "logp_correct": {"mean": 1, "se": 1, "n_names": 2},
+    }
+    assert contrast["alphas_by_seed_and_fold"]["1"] == {
+        "reconstruction": {"0": 1, "1": 10},
+        "game": {"0": 10, "1": 100},
+    }
+    recon = get_cell(result, (*PRIMARY, "reconstruction"))
+    for factor, eta, reference in (
+        ("name", 4 / 9, 1 / 4),
+        ("correct_label", 1, 2 / 4),
+        ("template", 7 / 12, 3 / 4),
+    ):
+        assert recon["descriptive_eta_squared"][factor] == pytest.approx(
+            {"eta_squared": eta, "null_reference": reference}
+        )
+    out = tmp_path / "filtered.json"
+    run = run_cli(
+        "--cells",
+        ",".join(map(str, (*PRIMARY, "game"))),
+        "--rows",
+        rows,
+        "--summary",
+        path,
+        "--out",
+        out,
+    )
+    assert run.returncode == 0, run.stderr
+    filtered = json.loads(out.read_text())
+    assert filtered["cells"] == [cell]
+    assert filtered["selection_mode_comparisons"] == [contrast]
+
+
+def test_modern_mode_omitted_selects_both_modes(tmp_path):
+    rows, path, _ = write_modern_fixture(tmp_path)
+    out = tmp_path / "both.json"
+    run = run_cli(
+        "--cells", ",".join(map(str, PRIMARY)),
+        "--rows", rows, "--summary", path, "--out", out,
+    )
+    assert run.returncode == 0, run.stderr
+    result = json.loads(out.read_text())
+    assert len(result["cells"]) == 2
+    assert {cell["selection_mode"] for cell in result["cells"]} == set(analysis.MODES)
+    assert all(
+        all(cell[key] == value for key, value in analysis.describe_cell(PRIMARY).items())
+        for cell in result["cells"]
+    )
+    assert result["skipped_default_cells"] == []
+
+
+@pytest.mark.parametrize("modern", [False, True])
+def test_missing_shared_control_is_pairing_error(tmp_path, modern):
+    if modern:
+        rows, path, summary = write_modern_fixture(tmp_path)
+    else:
+        rows, path, summary, _ = write_fixture(tmp_path)
+    with gzip.open(rows, "rt", encoding="utf-8") as source:
+        records = [json.loads(line) for line in source if line.strip()]
+    missing = next(
+        row for row in records
+        if row.get("condition") == "native"
+        and row["seed"] == 0
+        and row["regime"] == PRIMARY[0]
+        and row["target_layer"] == 0
+    )
+    records.remove(missing)
+    write_rows(rows, records)
+    # Keep aggregate counts consistent so only the missing recipient pairing fails.
+    native = summary["per_seed"][0]["regimes"][PRIMARY[0]]["shared_controls"]["0"]["native"]
+    native["total"] -= 1
+    native["correct"] -= int(missing["correct"])
+    path.write_text(json.dumps(summary))
+    result = analysis.analyze(rows, path)
+    assert result["cross_check"]["mismatches"] == 0
+    assert result["cross_check"]["pairing_errors"] == (2 if modern else 1)
+    assert result["cross_check"]["passed"] is False
+
+
+def test_modern_missing_cell_in_one_seed(tmp_path):
+    rows, path, summary = write_modern_fixture(tmp_path)
+    summary["per_seed"][1]["regimes"]["seen_names"]["cells"].clear()
+    path.write_text(json.dumps(summary))
+    with pytest.raises(ValueError, match="absent from summary"):
+        analysis.analyze(rows, path)
+
+
+def test_real_smoke_pair(tmp_path):
+    directory = Path(
+        "/private/tmp/claude-501/-Users-electron-code-hypneum-lab/"
+        "8f0ba8dc-b784-45be-8e14-ce2f3c138bf4/scratchpad/res/new6"
+    )
+    rows = directory / "ridge_bridge-smoke2-rows-20261220.jsonl.gz"
+    summary = directory / "ridge_bridge-smoke2-20261220T095724.json"
+    if not (rows.exists() and summary.exists()):
+        pytest.skip("smoke pair unavailable")
+    out = tmp_path / "smoke.json"
+    run = run_cli("--all-cells", "--rows", rows, "--summary", summary, "--out", out)
+    assert run.returncode == 0, run.stderr
+    result = json.loads(out.read_text())
+    assert result["cross_check"]["passed"]
+    assert len(result["selection_mode_comparisons"]) == len(result["cells"]) // 2 > 0
+
+
+def test_unselected_mode_recount(tmp_path):
+    rows, path, summary = write_modern_fixture(tmp_path)
+    cell = summary["per_seed"][0]["regimes"]["seen_names"]["cells"][0]
+    del summary["schema_version"]  # Cell structure also identifies a two-mode summary.
+    cell["selection_modes"]["game"]["game"]["full"]["conditions"]["deranged"]["correct"] += 1
+    path.write_text(json.dumps(summary))
+    out = tmp_path / "failed.json"
+    run = run_cli(
+        "--rows",
+        rows,
+        "--summary",
+        path,
+        "--out",
+        out,
+        "--cells",
+        ",".join(map(str, (*PRIMARY, "reconstruction"))),
+    )
+    assert run.returncode == 1
+    check = json.loads(out.read_text())["cross_check"]
+    assert check["mismatches"] == 1
+    assert check["details"][0]["selection_mode"] == "game"
+    assert check["details"][0]["regime"] == "seen_names"
+
+
+def test_modern_defaults_and_rank_filter():
+    defaults = analysis.default_cells({})
+    assert len(defaults) == 24
+    assert ("seen_names", "name_last_token", 11, "embed", "full", "reconstruction") in defaults
+    assert ("held_out_names", "name_last_token", 21, "embed", "full", "game") in defaults
+    assert analysis.default_cells({"config": {"game_ranks": [8]}}) == set()
+
+
+def test_filtered_defaults_report_exclusions(tmp_path):
+    rows, path, _ = write_modern_fixture(tmp_path)
+    result = analysis.analyze(rows, path)
+    assert len(result["cells"]) == 4
+    assert len(result["skipped_default_cells"]) == 20
+    assert {
+        **analysis.describe_cell(("held_out_names", "final_token", 21, "embed", "full", "game")),
+        "reasons": [
+            {"axis": "site", "value": "final_token"},
+            {"axis": "sender_layer", "value": 21},
+            {"axis": "target_layer", "value": "embed"},
+        ],
+    } in result["skipped_default_cells"]
+    assert result["missing_requested_cells"] == []
+
+
+def test_empty_default_selection_warns(tmp_path):
+    rows, path, _ = write_modern_fixture(tmp_path, rank=8)
+    out = tmp_path / "empty.json"
+    run = run_cli("--rows", rows, "--summary", path, "--out", out)
+    assert run.returncode == 0, run.stderr
+    assert "Warning: no cells selected" in run.stderr
+    result = json.loads(out.read_text())
+    assert result["cells"] == []
+    assert len(result["skipped_default_cells"]) == 24
+    assert all(
+        {"axis": "rank", "value": "full"} in cell["reasons"]
+        for cell in result["skipped_default_cells"]
+    )
+    assert result["cross_check"]["passed"]
+    assert result["cross_check"]["conditions_compared"] == 32
