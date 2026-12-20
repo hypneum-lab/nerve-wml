@@ -1,0 +1,1210 @@
+"""Cross-model ridge transmission of described concepts and exemplar categories."""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import math
+import os
+import re
+from collections import Counter, defaultdict
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+import numpy as np
+import torch
+
+from . import concept_data as data
+from . import episodes
+from . import ridge_bridge as ridge
+from . import vocab_bridge as vocab
+from .hf_backend import HFBackend
+
+PRESCREEN_FRAMES = (0, 1, 2, 3)
+
+GUIDE = {
+    "described": [
+        "Compare held-out intact with deranged, no_message and the unselected keyword_last "
+        "reference. Gains persisting at zero training overlap and across paraphrases support "
+        "linear transmission of the absent word from a token state at the end of the description. "
+        "The sender may already have named it internally.",
+        "Gains confined to high overlap or matched by keyword_last are consistent with "
+        "transmission of salient words. keyword_text is optimistic by construction.",
+        "A null with adequate ceilings and a passing seen control limits linear transmission "
+        "at the tested sites, blocks and targets. Low sender_text makes a null uninformative.",
+    ],
+    "category": [
+        "Compare intact with literal_exemplar to measure the gain over reading the exemplar. "
+        "A same_category_donor near intact indicates that substituting another exemplar of "
+        "the category preserves performance.",
+        "Category map > identity_bridge is expected without any category-specific information. "
+        "Category targets recur in training even when the identity target is held out.",
+    ],
+}
+NOTES = (
+    "0.25 is the floor imposed by label rotation and the receiver's strong preference for A. "
+    "Compare intact with deranged and no_message in accuracy and correct-label mean log "
+    "probability conditional on A-D. Seeds reuse the same source states and are not "
+    "independent replications. Intervals resample whole items within seed. Category is a "
+    "secondary clustering for T2. Paired bootstrap means weight clusters equally. "
+    "Overlap counts distinct source content stems matched in training using the validator's "
+    "stem and five-letter prefix rules after the fixed stop list. Colon frames "
+    "quote the slot verbatim. Articles belong to descriptions. Keyword maxima select one "
+    "eligible word per item and variant by mean accuracy, breaking ties by mean logp then "
+    "description order. The last content word is also scored even if split into subwords. "
+    "keyword_text is optimistic by construction because the reported rows select the word. "
+    "description_text is a selected ceiling: the receiver screens items on that very score "
+    "using the first four framings, which overlap the test framings. "
+    "No multiple-comparison correction is applied over cells. See the per-seed "
+    "zero_overlap_fraction for the observed size of the held-out stratum. "
+    "Within a seed the held-out and seen splits alternate variants over both framing axes. "
+    "The grid and folds are declared before any bridge score. Reconstruction CV is diagnostic. "
+    "The known-bad literal supplies the next, incorrect candidate cyclically. Above 0.05 "
+    "recipient accuracy blocks fitting. Text and native block 0 require at least 0.95. "
+    "Sender text below 0.90 warns. The T1 seen S11/embed 0.90 control is recorded per seed. "
+    "T1 smoke screens the first two types and needs 16 survivors each. The default needs 96 total "
+    "and 16 per declared type. T2 uses up to 12 x 12 (minimum 10 x 10). Smoke uses 4 x 8. "
+    "Each map selects its own alpha by inner game logp. T2 repeats the inner game for each "
+    "alpha using the identity-map predictions and the same category-choice criterion. "
+    "Lens ranks use the best complete single-token target spelling (case variants with or "
+    "without a leading space). Ties receive best rank."
+)
+
+
+@dataclass(frozen=True)
+class Config:
+    task: str
+    receiver: str
+    sender: str
+    receiver_rev: str
+    sender_rev: str
+    out: str
+    rows_out: str
+    seeds: tuple = (0, 1, 2, 3, 4)
+    batch_size: int = 64
+    device: str = "cuda"
+    smoke: bool = False
+    sender_layers: tuple = (11, 17, 21)
+    target_layers: tuple = (0, "embed")
+    prescreen: float = 0.75
+
+    def validate(self):
+        if self.task not in GUIDE or not 0 <= self.prescreen <= 1 or self.batch_size < 4:
+            raise ValueError("Invalid task, batch size or threshold")
+        if not self.seeds or min(self.seeds) < 0 or len(set(self.seeds)) != len(self.seeds):
+            raise ValueError("Expected distinct nonnegative seeds")
+        for layers, allowed in (
+            (self.sender_layers, (11, 17, 21)),
+            (self.target_layers, (0, "embed")),
+        ):
+            if not layers or len(set(layers)) != len(layers) or set(layers) - set(allowed):
+                raise ValueError(f"Invalid layers {layers}")
+        if not all(
+            re.fullmatch(r"[a-fA-F0-9]{40}", r) for r in (self.receiver_rev, self.sender_rev)
+        ):
+            raise ValueError("Expected 40-hex revisions")
+        paths = output_paths(self)
+        if len(set(p.resolve() for p in paths)) != len(paths):
+            raise ValueError("Output paths must differ")
+
+
+def output_paths(c):
+    return [
+        Path(p)
+        for p in (
+            c.out,
+            c.rows_out,
+            c.out + ".partial",
+            *(f"{c.out}.seed-{s}.partial" for s in c.seeds),
+        )
+    ]
+
+
+def require_new(c):
+    for p in output_paths(c):
+        if p.exists() or p.is_symlink():
+            raise FileExistsError(p)
+
+
+@dataclass(frozen=True)
+class Item:
+    key: str
+    kind: str
+    target: str
+    sources: tuple
+
+
+@dataclass(frozen=True)
+class Dataset:
+    task: str
+    items: tuple
+    frames: tuple
+
+    @property
+    def described(self):
+        return self.task == "described"
+
+    @property
+    def cluster(self):
+        return "concept" if self.described else "exemplar"
+
+    @property
+    def sites(self):
+        if self.described:
+            return {
+                "description_last_token": "Block output at the last description-span token.",
+                "final_token": "Block output at the last rendered generation-prompt token.",
+            }
+        return {"exemplar_token": "Post-block hidden at the single leading-space exemplar token."}
+
+    @property
+    def variants(self):
+        return 2 if self.described else 1
+
+    @property
+    def width(self):
+        return len(self.frames) * self.variants
+
+    def source(self, n, t):
+        return self.items[n].sources[t % self.variants]
+
+    def distractors(self, n, pool):
+        own = self.items[n]
+        return sorted(
+            {
+                self.items[i].target
+                for i in pool
+                if self.items[i].target != own.target
+                and (not self.described or self.items[i].kind == own.kind)
+            }
+        )
+
+    def donor_maps(self, pool, rng):
+        # Contiguous target groups and shifts at least as large as the largest
+        # group yield bijections with no same-answer donor.
+        groups = defaultdict(list)
+        for i in rng.permutation(pool).tolist():
+            groups[self.items[i].target].append(i)
+        order = np.array([i for k in rng.permutation(list(groups)) for i in groups[k]])
+        size = max(map(len, groups.values()))
+        shifts = np.arange(size, len(order) - size + 1)
+        if not len(shifts):
+            raise ValueError("No category derangement exists")
+        return [
+            dict(zip(order.tolist(), np.roll(order, s).tolist(), strict=True))
+            for s in rng.choice(shifts, 4, replace=len(shifts) < 4)
+        ]
+
+
+def receiver_sites(ds):
+    sites = {
+        "receiver_target_token": "Leading-space answer token: embedding or post-block output.",
+        "receiver_carrier_token": "Filler slot replaced at embedding or block output.",
+        "shifted_token": "Real token immediately before the carrier token (negative control).",
+    }
+    if not ds.described:
+        sites["receiver_exemplar_token"] = "Leading-space exemplar in the identity-map target."
+    return sites
+
+
+def dataset(c):
+    if c.task == "described":
+        items = [Item(w, k, w, (a, b)) for k, w, a, b in data.CONCEPTS]
+    else:
+        items = [Item(w, k, k, (w,)) for k, ws in data.CATEGORIES.items() for w in ws]
+    return Dataset(c.task, tuple(items), data.TEMPLATES[:8] if c.smoke else data.TEMPLATES)
+
+
+def spelling_sequences(tok, word):
+    return {
+        tuple(tok.encode(prefix + form, add_special_tokens=False))
+        for form in {word, word.lower(), word.title(), word.upper()}
+        for prefix in ("", " ")
+    }
+
+
+def description_leaks(tok, item):
+    forbidden = spelling_sequences(tok, item.target)
+    for src in item.sources:
+        for prefix in ("", " "):
+            ids = tuple(tok.encode(prefix + src, add_special_tokens=False))
+            if any(seq == ids[i : i + len(seq)] for seq in forbidden for i in range(len(ids))):
+                return True
+    return False
+
+
+def spellings(tok, word):
+    ids = set()
+    for form in {word, word.lower(), word.title(), word.upper()}:
+        for prefix in ("", " "):
+            s = prefix + form
+            enc = tok.encode(s, add_special_tokens=False)
+            if len(enc) == 1 and tok.decode(enc) == s:
+                ids.add(enc[0])
+    return sorted(ids)
+
+
+def minima(c, ds):
+    if ds.described:
+        return (32, 16) if c.smoke else (96, 16)
+    return (4, 8) if c.smoke else (10, 10)
+
+
+def check_size(c, ds, kinds):
+    counts = Counter(i.kind for i in ds.items)
+    n, m = minima(c, ds)
+    enough = (
+        len(ds.items) >= n
+        and all(counts[k] >= m for k in kinds)
+        and (not c.smoke or len(counts) >= 2)
+        if ds.described
+        else len(counts) >= n and min(counts.values()) >= m
+    )
+    if not enough:
+        raise RuntimeError(f"Below declared minima {(n, m)}: {dict(counts)}")
+
+
+def token_filter(c, ds, receiver, sender, audit):
+    if receiver.tokenizer.get_vocab() != sender.tokenizer.get_vocab():
+        raise ValueError("Tokenizer vocabularies differ")
+    tokens = [b.tokenizer for b in (sender, receiver)]
+    targets = list(dict.fromkeys(i.target for i in ds.items))
+    sources = [i.key for i in ds.items]
+    kept = set.intersection(*(set(ridge.filter_names(t, targets, 0)) for t in tokens))
+    eligible = set.intersection(*(set(ridge.filter_names(t, sources, 0)) for t in tokens))
+    groups = defaultdict(list)
+    rejected = []
+    for item in ds.items:
+        valid = item.target in kept and item.key in eligible
+        if valid and ds.described:
+            valid = not any(description_leaks(t, item) for t in tokens)
+        if valid:
+            groups[item.kind].append(item)
+        else:
+            rejected.append(item.key)
+    kinds = list(dict.fromkeys(i.kind for i in ds.items))
+    audit.update(
+        raw=len(ds.items),
+        eligible_by_type={k: len(v) for k, v in groups.items()},
+        token_rejected=rejected,
+        minima=minima(c, ds),
+    )
+    if ds.described:
+        # Screen both complete types so cross-type donors are possible in smoke.
+        kinds = kinds[:2] if c.smoke else kinds
+        selected = [i for k in kinds for i in groups[k]]
+    else:
+        _, m = minima(c, ds)
+        width = 8 if c.smoke else 12
+        eligible_kinds = [k for k in kinds if len(groups[k]) >= m]
+        kinds = sorted(eligible_kinds, key=lambda k: len(groups[k]) < width)[: 4 if c.smoke else 12]
+        selected = [i for k in kinds for i in groups[k][:width]]
+    ds = replace(ds, items=tuple(selected))
+    audit["before_screen"] = len(selected)
+    check_size(c, ds, kinds)
+    return ds
+
+
+@dataclass(frozen=True)
+class Row(episodes.Episode):
+    item: int
+    category_game: bool
+    source_text: str
+
+    @property
+    def source(self):
+        return self.source_text
+
+    @property
+    def question(self):
+        q = super().question
+        return (
+            q.replace("is the target?", "is the category of the target?")
+            if self.category_game
+            else q
+        )
+
+
+def game_rows(ds, names, templates, rng, offset=0):
+    rows = []
+    for n in names:
+        pool = ds.distractors(n, names)
+        for j, t in enumerate(templates):
+            opts = rng.choice(pool, 3, replace=False).tolist()
+            opts.insert((n + j + offset) % 4, ds.items[n].target)
+            source = ds.frames[t // ds.variants].format(slot=ds.source(n, t))
+            rows.append(Row(ds.items[n].target, tuple(opts), t, n, not ds.described, source))
+    return rows
+
+
+def prompt(ds, backend, row, word, question=True, single=False):
+    frame = ds.frames[row.template // ds.variants]
+    source = frame.format(slot=word)
+    content = source + "\n" + row.question if question else source
+    located = vocab.locate_prompt(backend, content, word, frame.index("{slot}"))
+    if single and (
+        located.first != located.last
+        or [located.ids[located.last]]
+        != backend.tokenizer.encode(" " + word, add_special_tokens=False)
+    ):
+        raise ValueError(f"Invalid single-token slot: {word}")
+    return located
+
+
+def token_groups(c, ds, backend, rows, words, *, single=False, question=True):
+    return [
+        vocab.token_batch(
+            backend, [prompt(ds, backend, row, word, question, single) for row, word in group]
+        )
+        for group in ridge.batches(list(zip(rows, words, strict=True)), c.batch_size)
+    ]
+
+
+def text_score(c, ds, backend, rows, words):
+    return torch.cat(
+        [
+            vocab.receiver_forward(backend, b).label_logits
+            for b in token_groups(c, ds, backend, rows, words)
+        ]
+    )
+
+
+def prescreen(c, ds, receiver, audit):
+    rng = np.random.default_rng(8149)
+    templates = [frame * ds.variants + variant for frame in PRESCREEN_FRAMES for variant in (0, 1)]
+    rows = game_rows(ds, range(len(ds.items)), templates, rng)
+    # Rotate each variant independently across all four correct labels.
+    for j, r in enumerate(rows):
+        opts = [w for w in r.candidates if w != r.target]
+        opts.insert((r.item + r.template // 2) % 4, r.target)
+        rows[j] = replace(r, candidates=tuple(opts))
+    logits = text_score(c, ds, receiver, rows, [ds.source(r.item, r.template) for r in rows])
+    hits = (
+        ridge.row_metrics(logits, rows)[1]
+        .reshape(len(ds.items), len(PRESCREEN_FRAMES), 2)
+        .mean(1)
+        .tolist()
+    )
+    audit["prescreen_scores"] = {
+        i.key: dict(zip("ab", scores, strict=True))
+        for i, scores in zip(ds.items, hits, strict=True)
+    }
+    audit["dropped"] = {
+        k: v for k, v in audit["prescreen_scores"].items() if min(v.values()) < c.prescreen
+    }
+    kept = replace(ds, items=tuple(i for i in ds.items if i.key not in audit["dropped"]))
+    check_size(c, kept, {i.kind for i in ds.items})
+    return kept
+
+
+def stratify(ds, pool, rng, count):
+    groups = defaultdict(list)
+    for i in pool:
+        groups[ds.items[i].kind].append(i)
+    folds = [[] for _ in range(count)]
+    for group in groups.values():
+        for f, part in zip(folds, ridge.name_folds(group, rng, count), strict=True):
+            f.extend(part)
+    return tuple(tuple(f) for f in folds)
+
+
+def splits(ds, seed):
+    rng = np.random.default_rng(seed)
+    names = tuple(range(len(ds.items)))
+    frames = rng.permutation(len(ds.frames)).tolist()
+    train, test = frames[4:], frames[:4]
+
+    def axis(frames, variant=None):
+        return tuple(
+            t * ds.variants + (i % ds.variants if variant is None else variant)
+            for i, t in enumerate(frames)
+        )
+
+    a, b = axis(train), axis(test)
+    held = []
+    for fold in stratify(ds, names, rng, 4):
+        rest = tuple(n for n in names if n not in fold)
+        held.append(ridge.Split(rest, fold, a, b, stratify(ds, rest, rng, 3)))
+
+    def seen(a, b):
+        return ridge.Split(names, names, a, b, (), ridge.name_folds(a, rng, 3))
+
+    if not ds.described:
+        return {"seen_exemplars": [seen(a, b)], "held_out_exemplars": held}
+    return {
+        "seen_descriptions": [seen(a, b)],
+        "held_out_concepts": held,
+        "paraphrase": [
+            seen(axis(train, v), axis(test[2 * v : 2 * v + 2], 1 - v)) for v in range(2)
+        ],
+    }
+
+
+def capture_states(c, ds, receiver, sender, audit):
+    rows = game_rows(ds, range(len(ds.items)), range(ds.width), np.random.default_rng(712))
+    xs, ys, identities, ranks = (defaultdict(list) for _ in range(4))
+    audit["site_tokens"] = []
+    # Sample distinct types first, then fill if fewer than five types survived.
+    first_by_type = {}
+    for i, item in enumerate(ds.items):
+        first_by_type.setdefault(item.kind, i)
+    samples = list(dict.fromkeys([*first_by_type.values(), *range(len(ds.items))]))[:5]
+    if ds.described:
+        audit["last_content_word_site"] = {item.key: {} for item in ds.items}
+    layers = tuple(dict.fromkeys((*c.sender_layers, 11)))
+    targets = tuple(dict.fromkeys((0, *c.target_layers, "embed")))
+    spell = (
+        {i.target: spellings(sender.tokenizer, i.target) for i in ds.items} if ds.described else {}
+    )
+    for batch in ridge.batches(rows, c.batch_size):
+        prompts = [
+            prompt(ds, sender, r, ds.source(r.item, r.template), False, not ds.described)
+            for r in batch
+        ]
+        for r, p in zip(batch, prompts, strict=True):
+            span = sender.tokenizer.decode(list(p.ids[p.first : p.last + 1]))
+            if ds.described:
+                source = ds.source(r.item, r.template)
+                start = p.rendered.index(r.source) + ds.frames[r.template // ds.variants].index(
+                    "{slot}"
+                )
+                last_char = (
+                    start
+                    + max(
+                        m.end()
+                        for m in re.finditer("[a-z]+", source.lower())
+                        if m[0] not in data.STOP
+                    )
+                    - 1
+                )
+                offsets = sender.tokenizer(
+                    p.rendered, add_special_tokens=False, return_offsets_mapping=True
+                )["offset_mapping"]
+                left, right = offsets[p.last]
+                audit["last_content_word_site"][ds.items[r.item].key][str(r.template)] = (
+                    left <= last_char < right
+                )
+            if r.item in samples and r.template // ds.variants < 3:
+                audit["site_tokens"].append(
+                    {
+                        "item": ds.items[r.item].key,
+                        "type": ds.items[r.item].kind,
+                        "template": r.template,
+                        "decoded_span": span,
+                        "sites": {
+                            s: {"index": idx, "decoded": sender.tokenizer.decode([p.ids[idx]])}
+                            for s in ds.sites
+                            for idx in [len(p.ids) - 1 if s == "final_token" else p.last]
+                        },
+                    }
+                )
+                receiver_words = {
+                    "receiver_target_token": r.target,
+                    "receiver_carrier_token": vocab.FILLER,
+                    "shifted_token": vocab.FILLER,
+                }
+                if not ds.described:
+                    receiver_words["receiver_exemplar_token"] = ds.items[r.item].key
+                for site, word in receiver_words.items():
+                    rp = prompt(ds, receiver, r, word, single=True)
+                    idx = rp.last - int(site == "shifted_token")
+                    audit["site_tokens"][-1]["sites"][site] = {
+                        "index": idx,
+                        "decoded": receiver.tokenizer.decode([rp.ids[idx]]),
+                    }
+        x = ridge.capture(sender, vocab.token_batch(sender, prompts), layers, both=ds.described)
+        for (site, layer), values in x.items():
+            key = (next(iter(ds.sites)) if site == "name_last_token" else site, layer)
+            xs[key].append(values)
+            if ds.described:
+                logits = vocab.logit_lens(
+                    sender.model.model.norm, sender.model.get_output_embeddings(), values
+                )
+                # Evaluate complete spelling ranks in columns, keeping only one
+                # vocabulary-width comparison per row in memory at a time.
+                ids = [spell[r.target] for r in batch]
+                width = max(map(len, ids))
+                padded = torch.tensor(
+                    [v + [v[0]] * (width - len(v)) for v in ids], device=logits.device
+                )
+                thresholds = logits.gather(1, padded)
+                by_spelling = torch.stack(
+                    [1 + (logits > thresholds[:, i : i + 1]).sum(1) for i in range(width)], dim=1
+                ).tolist()
+                for tokens, positions in zip(ids, by_spelling, strict=True):
+                    ranks[key].append(
+                        {
+                            sender.tokenizer.decode([token]): positions[j]
+                            for j, token in enumerate(tokens)
+                        }
+                    )
+
+        def receiver_states(group, words):
+            (tokens,) = token_groups(c, ds, receiver, group, words, single=True)
+            states = ridge.capture(
+                receiver, tokens, [t for t in targets if t != "embed"], both=False
+            )
+            result = {k: v for (_, k), v in states.items()}
+            result["embed"] = receiver.model.get_input_embeddings()(
+                tokens.ids[tokens.rows, tokens.slots]
+            )
+            return result
+
+        words = [r.target for r in batch]
+        native = receiver_states(batch, words)
+        changed = [replace(r, candidates=r.candidates[1:] + r.candidates[:1]) for r in batch]
+        other = receiver_states(changed, words)
+        for k, v in native.items():
+            if ridge.compare_rows(v, other[k]) > ridge.RELATIVE_ATOL:
+                raise RuntimeError("Question invariance failed")
+            ys[k].append(v)
+        if not ds.described:
+            for k, v in receiver_states(batch, [ds.items[r.item].key for r in batch]).items():
+                identities[k].append(v)
+    return tuple({k: torch.cat(v) for k, v in cache.items()} for cache in (xs, ys, identities)) + (
+        ranks,
+    )
+
+
+def cells(c, ds, regime):
+    site = next(iter(ds.sites))
+    if regime == "seen_descriptions":
+        return [(site, 11, "embed")]
+    grid = [(s, k, t) for s in ds.sites for k in c.sender_layers for t in c.target_layers]
+    if regime == "seen_exemplars" and (site, 11, "embed") not in grid:
+        grid.append((site, 11, "embed"))
+    return grid
+
+
+def keywords(tok, description):
+    words = data.content(description)
+    eligible = [
+        w for w in dict.fromkeys(words) if len(tok.encode(" " + w, add_special_tokens=False)) == 1
+    ]
+    return eligible, words[-1]
+
+
+def keyword_list(ds, tok):
+    return {src: keywords(tok, src) for i in ds.items for src in i.sources} if ds.described else {}
+
+
+def planned_forwards(c, ds, keyword_map, before_screen):
+    """Plan from frozen eligibility, seed splits and tokenized keyword inventory, before fitting."""
+
+    def batches(n):
+        return math.ceil(n / c.batch_size)
+
+    screen = batches(len(PRESCREEN_FRAMES) * ds.variants * before_screen) if ds.described else 0
+    capture = (3 if ds.described else 4) * batches(len(ds.items) * ds.width)
+    plan = {"prescreen": screen, "capture": capture, "seeds": {}, "total": screen + capture}
+    for seed in c.seeds:
+        stages = {}
+        for regime, folds in splits(ds, seed).items():
+            parts = []
+            for split in folds:
+                b = batches(len(split.test_names) * len(split.test_templates))
+                inner = sum(
+                    batches(len(n) * len(t)) for _, _, n, t in ridge.inner_partitions(split)
+                )
+                control_layers = set((0, *c.target_layers, "embed"))
+                # Six shared interventions, plus sender text on T1.
+                controls = b * (6 + int(ds.described) + 2 * len(control_layers))
+                if ds.described:
+                    controls += batches(
+                        sum(
+                            len(set(ws) | {last})
+                            for n in split.test_names
+                            for t in split.test_templates
+                            for ws, last in [keyword_map[ds.source(n, t)]]
+                        )
+                    )
+                # Both tasks score intact, shuffled and six donors. T2 adds identity.
+                identity_selection = 0 if ds.described else len(ridge.GAME_ALPHAS) * inner
+                cell = (
+                    len(ridge.GAME_ALPHAS) * inner
+                    + identity_selection
+                    + b * (8 if ds.described else 9)
+                )
+                parts.append(
+                    {"controls": controls, "identity_selection": identity_selection, "cell": cell}
+                )
+            stages[regime] = parts
+        count = sum(
+            p["controls"] + len(cells(c, ds, r)) * p["cell"]
+            for r, parts in stages.items()
+            for p in parts
+        )
+        plan["seeds"][str(seed)] = {"total": count, "folds": stages}
+        plan["total"] += count
+    return plan
+
+
+def inner_games(c, ds, split, receiver, rng):
+    games = []
+    for tn, tt, vn, vt in ridge.inner_partitions(split):
+        rows = game_rows(ds, vn, vt, rng)
+        carriers = token_groups(c, ds, receiver, rows, [vocab.FILLER] * len(rows), single=True)
+        games.append(
+            ridge.InnerGame(
+                ridge.pair_indices(tn, tt, ds.width, receiver.device),
+                ridge.pair_indices(vn, vt, ds.width, receiver.device),
+                rows,
+                carriers,
+            )
+        )
+    return games
+
+
+def fit(c, ds, receiver, split, games, x, y, layer, shuffle):
+    """Fit on the outer training product, with the criterion evaluated strictly inside it."""
+    train = ridge.pair_indices(split.train_names, split.train_templates, ds.width, x.device)
+    shuffled = ridge.pair_indices(
+        [shuffle[n] for n in split.train_names], split.train_templates, ds.width, x.device
+    )
+    selection = ridge.select_game_lambda(receiver, x, {layer: y}, split, ds.width, games)[layer]
+    diagnostic = ridge.select_lambda(x, {layer: y}, split, ds.width, ridge.ALPHAS)[layer]
+    outcomes = [y[train], y[shuffled]]
+    model = ridge.ridge_fit(x[train], torch.cat(outcomes, 1), selection["lambda"])
+    return model, {"game": selection, "reconstruction_only": diagnostic}
+
+
+def metrics(logits, rows):
+    pred, correct, logp = ridge.row_metrics(logits, rows)
+    return torch.stack((pred, correct, logp), dim=1).cpu().numpy()
+
+
+def keyword_scores(c, ds, receiver, rows, inventory):
+    requests = []
+    groups = defaultdict(list)
+    for index, row in enumerate(rows):
+        src = ds.source(row.item, row.template)
+        words, last = inventory[src]
+        for word in dict.fromkeys([*words, last]):
+            groups[row.item, src, word].append((index, len(requests)))
+            requests.append((row, word))
+    kw_rows, kw_words = zip(*requests, strict=True)
+    scores = metrics(text_score(c, ds, receiver, kw_rows, kw_words), kw_rows)
+    best = np.full((len(rows), 3), np.nan)
+    last_scores = np.empty_like(best)
+    best_words = [None] * len(rows)
+    choices = {}
+    for (n, src, word), pairs in groups.items():
+        dest, indices = zip(*pairs, strict=True)
+        vals = scores[list(indices)]
+        eligible, last = inventory[src]
+        if word == last:
+            last_scores[list(dest)] = vals
+        key = (n, src)
+        criterion = tuple(vals[:, 1:].mean(0))
+        if word in eligible and (key not in choices or criterion > choices[key]):
+            choices[key] = criterion
+            best[list(dest)] = vals
+            for i in dest:
+                best_words[i] = word
+    return best, last_scores, best_words
+
+
+@dataclass
+class Game:
+    rows: list
+    carriers: list
+    shared: dict
+    metadata: list
+    donors: dict
+    shuffle: dict
+
+
+def prepare(c, ds, receiver, sender, split, y, ranks, rng, offset, inventory, checks):
+    rows = game_rows(ds, split.test_names, split.test_templates, rng, offset)
+    carrier = token_groups(c, ds, receiver, rows, [vocab.FILLER] * len(rows), single=True)
+    text = token_groups(c, ds, receiver, rows, [r.target for r in rows], single=True)
+    idx = ridge.pair_indices(split.test_names, split.test_templates, ds.width, receiver.device)
+    train = ridge.pair_indices(split.train_names, split.train_templates, ds.width, receiver.device)
+    raw = defaultdict(list)
+    for a, b, group in zip(carrier, text, ridge.batches(rows, c.batch_size), strict=True):
+        ids = b.ids[b.rows, b.slots]
+        vocab.check_text_tokens(
+            a, b, vocab.leading_space_token(receiver.tokenizer, vocab.FILLER)["token_ids"][0], ids
+        )
+        vectors = receiver.model.get_input_embeddings()(ids)
+        plain = vocab.receiver_forward(receiver, b).label_logits
+        literal = vocab.receiver_forward(receiver, a, vectors).label_logits
+        shifted = vocab.receiver_forward(
+            receiver, replace(a, slots=a.slots - 1), vectors
+        ).label_logits
+        vocab.check_identity(literal, plain, "literal vs text")
+        vocab.check_shifted(shifted, plain)
+        wrong_words = [r.candidates[(r.correct_label + 1) % 4] for r in group]
+        wrong_ids = torch.tensor(
+            [receiver.tokenizer.encode(" " + w, add_special_tokens=False)[0] for w in wrong_words],
+            device=receiver.device,
+        )
+        wrong = receiver.model.get_input_embeddings()(wrong_ids)
+        raw["wrong_literal"].append(vocab.receiver_forward(receiver, a, wrong).label_logits)
+        raw["text"].append(plain)
+        raw["literal"].append(literal)
+        raw["no_message"].append(vocab.receiver_forward(receiver, a).label_logits)
+    shared = {k: metrics(torch.cat(v), rows) for k, v in raw.items()}
+    for k, values in y.items():
+        native = ridge.score_vectors(receiver, carrier, values[idx], k)
+        shared[f"native/{k}"] = metrics(native, rows)
+        mean = values[train].double().mean(0).expand(len(idx), -1)
+        shared[f"mean_only/{k}"] = metrics(ridge.score_vectors(receiver, carrier, mean, k), rows)
+    checks.update(
+        shifted_differs_on_every_row=True,
+        text=shared["text"][:, 1].mean(),
+        native_block_0=shared["native/0"][:, 1].mean(),
+    )
+    # Thresholds are applied to the entire preregistered regime, after all folds.
+    sources = [ds.source(r.item, r.template) for r in rows]
+    key = "description_text" if ds.described else "literal_exemplar"
+    shared[key] = metrics(text_score(c, ds, receiver, rows, sources), rows)
+    chosen = [None] * len(rows)
+    if ds.described:
+        shared["sender_text"] = metrics(text_score(c, ds, sender, rows, sources), rows)
+        shared["keyword_text"], shared["keyword_last"], chosen = keyword_scores(
+            c, ds, receiver, rows, inventory
+        )
+    training_index = (
+        data.word_index(
+            w
+            for i in split.train_names
+            for t in split.train_templates
+            for w in data.content(ds.source(i, t))
+        )
+        if ds.described
+        else None
+    )
+    metadata = []
+    donors = defaultdict(list)
+    permutations = ds.donor_maps(split.test_names, rng)
+    within_type = {}
+    if ds.described:
+        groups = defaultdict(list)
+        for i in split.test_names:
+            groups[ds.items[i].kind].append(i)
+        for group in groups.values():
+            within_type.update(ds.donor_maps(group, rng)[0])
+    positions = {(row.item, row.template): j for j, row in enumerate(rows)}
+    for j, (row, src, index) in enumerate(zip(rows, sources, idx.tolist(), strict=True)):
+        n, t = row.item, row.template
+        item = ds.items[n]
+        metadata.append(
+            {
+                ds.cluster: item.key,
+                "type": item.kind,
+                "target": item.target,
+                "variant": "ab"[t % 2] if ds.described else None,
+                "frame": t // ds.variants,
+                "source": src,
+                "candidates": row.candidates,
+                "correct_label": episodes.LABELS[row.correct_label],
+            }
+        )
+        if ds.described:
+            metadata[-1].update(
+                content_overlap=data.content_overlap(src, training_index),
+                keyword_max_word=chosen[j],
+                keyword_last_word=inventory[src][1],
+                lens_rank={f"{s}/{k}": min(v[index].values()) for (s, k), v in ranks.items()},
+                lens_rank_by_spelling={f"{s}/{k}": v[index] for (s, k), v in ranks.items()},
+            )
+        for d, mapping in enumerate(permutations):
+            donors[f"deranged/{d}"].append(positions[mapping[n], t])
+        options = [
+            i
+            for i in split.test_names
+            if ds.items[i].target in row.candidates and ds.items[i].target != item.target
+        ]
+        donors["deranged_in_candidates"].append(positions[int(rng.choice(options)), t])
+        if ds.described:
+            donors["same_type_deranged"].append(positions[within_type[n], t])
+        else:
+            same = [i for i in split.test_names if i != n and ds.items[i].kind == item.kind]
+            donors["same_category_donor"].append(positions[int(rng.choice(same)), t])
+    return Game(rows, carrier, shared, metadata, donors, ds.donor_maps(split.train_names, rng)[0])
+
+
+def gates(games, checks):
+    for key in ("text", "native/0"):
+        accuracy = float(np.concatenate([g.shared[key] for g in games])[:, 1].mean())
+        checks[key] = accuracy
+        if accuracy < 0.95:
+            raise RuntimeError(f"Blocking {key} accuracy {accuracy} below 0.95")
+    wrong = float(np.concatenate([g.shared["wrong_literal"] for g in games])[:, 1].mean())
+    checks["wrong_literal"] = wrong
+    if wrong > 0.05:
+        raise RuntimeError(f"Blocking wrong-literal accuracy {wrong} above 0.05")
+    if "sender_text" in games[0].shared:
+        acc = float(np.concatenate([g.shared["sender_text"] for g in games])[:, 1].mean())
+        checks.update(sender_text_accuracy=acc, sender_text_warning=acc < 0.9)
+
+
+def score_cell(c, ds, receiver, x, y, identity, split, game, games, layer):
+    model, selection = fit(c, ds, receiver, split, games, x, y, layer, game.shuffle)
+    idx = ridge.pair_indices(split.test_names, split.test_templates, ds.width, receiver.device)
+    predictions = model.predict(x[idx]).split(y.shape[1], dim=1)
+    vectors = {"intact": predictions[0], "shuffled_fit": predictions[1]}
+    if identity is not None:
+        criterion = ridge.select_game_lambda(
+            receiver, x, {layer: identity}, split, ds.width, games
+        )[layer]
+        train = ridge.pair_indices(split.train_names, split.train_templates, ds.width, x.device)
+        identity_model = ridge.ridge_fit(x[train], identity[train], criterion["lambda"])
+        vectors["identity_bridge"] = identity_model.predict(x[idx])
+        selection["identity_game"] = criterion
+    vectors.update({key: predictions[0][order] for key, order in game.donors.items()})
+    return {
+        k: metrics(ridge.score_vectors(receiver, game.carriers, v, layer), game.rows)
+        for k, v in vectors.items()
+    }, selection
+
+
+def cluster_contrast(delta, keys, unit):
+    grouped = defaultdict(list)
+    for k, v in zip(keys, delta, strict=True):
+        grouped[k].append(v)
+    means = np.array([np.mean(v, axis=0) for v in grouped.values()])
+    rng = np.random.default_rng(1974)
+    draws = means[rng.integers(len(means), size=(2000, len(means)))].mean(axis=1)
+    return {
+        "unit": unit,
+        "n_clusters": len(means),
+        **{
+            metric: {
+                "delta": means[:, i].mean(),
+                "ci95": np.quantile(draws[:, i], [0.025, 0.975]).tolist(),
+            }
+            for i, metric in enumerate(("accuracy", "logp_correct"))
+        },
+    }
+
+
+def summary(conditions, metadata):
+    labels = np.array([r["correct_label"] for r in metadata])
+    report = {}
+    for k, v in conditions.items():
+        use = np.isfinite(v[:, 1])
+        report[k] = {
+            "n": int(use.sum()),
+            "accuracy": float(v[use, 1].mean()) if use.any() else None,
+            "logp_correct": float(v[use, 2].mean()) if use.any() else None,
+            "accuracy_by_correct_label": {
+                label: float(v[subset, 1].mean()) if subset.any() else None
+                for label in episodes.LABELS
+                for subset in [(labels == label) & use]
+            },
+        }
+    return report
+
+
+def write_rows(stream, context, ds, game, conditions):
+    for j, meta in enumerate(game.metadata):
+        record = dict(context, **meta)
+        record["scores"] = {
+            k: {
+                "predicted_label": episodes.LABELS[int(v[j, 0])],
+                "correct": bool(v[j, 1]),
+                "logp_correct": float(v[j, 2]),
+            }
+            if np.isfinite(v[j, 0])
+            else None
+            for k, v in conditions.items()
+        }
+        record["donors"] = {
+            k: game.metadata[order[j]][ds.cluster]
+            for k, order in game.donors.items()
+            if k in conditions
+        }
+        record["donor_types"] = {
+            k: game.metadata[game.donors[k][j]]["type"] for k in record["donors"]
+        }
+        stream.write(json.dumps(record, allow_nan=False) + "\n")
+
+
+def check_count(actual, expected, stage):
+    if actual != expected:
+        raise RuntimeError(f"{stage} batched forward count: {actual} != {expected}")
+
+
+def save(path, result, mode="w"):
+    # Publish only a fully serialized snapshot. The final and initial files use
+    # a no-clobber hard link, including when two launchers race.
+    with NamedTemporaryFile(
+        mode="w", dir=Path(path).parent, delete=False, encoding="utf-8"
+    ) as stream:
+        tmp = Path(stream.name)
+        try:
+            json.dump(result, stream, allow_nan=False)
+            stream.flush()
+            if mode == "x":
+                os.link(tmp, path)
+            else:
+                os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+@torch.no_grad()
+def run_concept_bridge(c, receiver, sender, stimuli=None):
+    c.validate()
+    require_new(c)
+    data.validate()
+    result = {
+        "complete": False,
+        "config": asdict(c),
+        "reading_notes": NOTES,
+        "outcome_guide": GUIDE[c.task],
+        "code_sha256": ridge.code_sha256(),
+        "checks": {},
+        "per_seed": [],
+    }
+    audit = result["checks"]
+    count = 0
+
+    def counted(*_args):
+        nonlocal count
+        count += 1
+
+    partial = c.out + ".partial"
+    save(partial, result, "x")
+    try:
+        hashes = {k: ridge.fingerprint(getattr(c, k)) for k in ("receiver", "sender")}
+        result["tokenizer_sha256"] = hashes
+        if len(set(hashes.values())) != 1:
+            raise RuntimeError("Tokenizer fingerprints differ")
+        ds = token_filter(c, stimuli or dataset(c), receiver, sender, audit)
+        before_screen = len(ds.items)
+        result["models"] = {
+            name: vocab.model_metadata(model)
+            for name, model in (("sender", sender), ("receiver", receiver))
+        }
+        with ExitStack() as stack:
+            for backend in (receiver, sender):
+                stack.callback(backend.model.register_forward_pre_hook(counted).remove)
+            if ds.described:
+                ds = prescreen(c, ds, receiver, audit)
+            inventory = keyword_list(ds, receiver.tokenizer)
+            plan = planned_forwards(c, ds, inventory, before_screen)
+            result.update(
+                planned_batched_forwards=plan,
+                cluster_unit=ds.cluster,
+                site_definitions={**ds.sites, **receiver_sites(ds)},
+                frames=ds.frames,
+                items=[asdict(i) for i in ds.items],
+            )
+            save(partial, result)
+            check_count(count, plan["prescreen"], "prescreen")
+            x, y, identities, ranks = capture_states(c, ds, receiver, sender, audit)
+            check_count(count, plan["prescreen"] + plan["capture"], "shared")
+            stream = stack.enter_context(gzip.open(c.rows_out, "xt", encoding="utf-8"))
+            prepared = {}
+            # Prepare every seed's blocking controls before calling either selector or ridge_fit.
+            for seed in c.seeds:
+                start = count
+                stages = splits(ds, seed)
+                report = {"seed": seed, "complete": False, "regimes": {}}
+                path = f"{c.out}.seed-{seed}.partial"
+                save(path, report, "x")
+                result["per_seed"].append(report)
+                prepared[seed] = {}
+                for ri, (regime, folds) in enumerate(stages.items()):
+                    games = []
+                    section = {"folds": [], "checks": {}, "cells": []}
+                    report["regimes"][regime] = section
+                    for fi, split in enumerate(folds):
+                        fold_start = count
+                        checks = {}
+                        section["folds"].append({"split": asdict(split), "checks": checks})
+                        game = prepare(
+                            c,
+                            ds,
+                            receiver,
+                            sender,
+                            split,
+                            y,
+                            ranks,
+                            np.random.default_rng([seed, ri, fi]),
+                            2 * fi if regime == "paraphrase" else 0,
+                            inventory,
+                            checks,
+                        )
+                        expected = plan["seeds"][str(seed)]["folds"][regime][fi]["controls"]
+                        check_count(count - fold_start, expected, "prefit controls")
+                        games.append(game)
+                        write_rows(
+                            stream,
+                            {"seed": seed, "regime": regime, "fold": fi},
+                            ds,
+                            game,
+                            game.shared,
+                        )
+                    gates(games, section["checks"])
+                    meta = [r for g in games for r in g.metadata]
+                    section["controls"] = summary(
+                        {k: np.concatenate([g.shared[k] for g in games]) for k in games[0].shared},
+                        meta,
+                    )
+                    if ds.described:
+                        description = np.concatenate([g.shared["description_text"] for g in games])
+                        unused = [
+                            i for i, row in enumerate(meta) if row["frame"] not in PRESCREEN_FRAMES
+                        ]
+                        ceiling = section["controls"]["description_text"]
+                        ceiling["interpretation"] = "selected ceiling"
+                        ceiling["outside_prescreen_frame_indices"] = sorted(
+                            {meta[i]["frame"] for i in unused}
+                        )
+                        ceiling["outside_prescreen_frames"] = (
+                            summary({"text": description[unused]}, [meta[i] for i in unused])[
+                                "text"
+                            ]
+                            if unused
+                            else "none exist among this regime's test framings"
+                        )
+                        section["controls"]["keyword_text"]["interpretation"] = (
+                            "optimistic by construction"
+                        )
+                        if regime == "held_out_concepts":
+                            section["zero_overlap_fraction"] = sum(
+                                r["content_overlap"] == 0 for r in meta
+                            ) / len(meta)
+                    prepared[seed][regime] = (folds, games)
+                report["control_forwards"] = count - start
+                save(path, report)
+            # Run every seed's seen-description control immediately after the pre-fit gates.
+            jobs = [
+                (report, ri, regime)
+                for report in result["per_seed"]
+                for ri, regime in enumerate(prepared[report["seed"]])
+            ]
+            jobs.sort(key=lambda job: job[2] != "seen_descriptions")
+            for report, ri, regime in jobs:
+                seed = report["seed"]
+                start = count
+                folds, games = prepared[seed].pop(regime)
+                section = report["regimes"][regime]
+                inner = [
+                    inner_games(c, ds, split, receiver, np.random.default_rng([seed, ri, fi, 1]))
+                    for fi, split in enumerate(folds)
+                ]
+                meta = [r for g in games for r in g.metadata]
+                for site, layer, target in cells(c, ds, regime):
+                    first = count
+                    context = {"site": site, "sender_layer": layer, "target_layer": target}
+                    fits = []
+                    parts = defaultdict(list)
+                    for fi, (split, game, ig) in enumerate(zip(folds, games, inner, strict=True)):
+                        scores, record = score_cell(
+                            c,
+                            ds,
+                            receiver,
+                            x[site, layer],
+                            y[target],
+                            identities.get(target),
+                            split,
+                            game,
+                            ig,
+                            target,
+                        )
+                        fits.append(record)
+                        write_rows(
+                            stream,
+                            {"seed": seed, "regime": regime, "fold": fi, **context},
+                            ds,
+                            game,
+                            scores,
+                        )
+                        for k, v in scores.items():
+                            parts[k].append(v)
+                    expected = sum(f["cell"] for f in plan["seeds"][str(seed)]["folds"][regime])
+                    check_count(count - first, expected, "cell")
+                    full = {k: np.concatenate(v) for k, v in parts.items()}
+                    full["deranged"] = np.mean(
+                        [full.pop(f"deranged/{d}") for d in range(4)], axis=0
+                    )
+                    full["no_message"] = np.concatenate([g.shared["no_message"] for g in games])
+                    cell = {
+                        **context,
+                        "rank": "full",
+                        "fits": fits,
+                        "conditions": summary(full, meta),
+                        "paired": {},
+                    }
+                    for baseline in ("deranged", "no_message"):
+                        delta = full["intact"][:, 1:] - full[baseline][:, 1:]
+                        cell["paired"][baseline] = {
+                            unit: cluster_contrast(delta, [r[key] for r in meta], unit)
+                            for unit, key in [(ds.cluster, ds.cluster)]
+                            + ([] if ds.described else [("category", "type")])
+                        }
+                    section["cells"].append(cell)
+                    if regime == "seen_descriptions":
+                        report["seen_positive_control_passed"] = (
+                            cell["conditions"]["intact"]["accuracy"] >= 0.9
+                        )
+                actual = report.get("batched_forwards", report["control_forwards"]) + count - start
+                report["batched_forwards"] = actual
+                if prepared[seed]:
+                    save(f"{c.out}.seed-{seed}.partial", report)
+                    continue
+                check_count(actual, plan["seeds"][str(seed)]["total"], "seed")
+                report.update(complete=True, batched_forwards=actual)
+                stream.write(json.dumps({"seed_complete": seed}) + "\n")
+                stream.flush()
+                save(f"{c.out}.seed-{seed}.partial", report)
+                save(partial, result)
+        check_count(count, plan["total"], "total")
+        result.update(complete=True, batched_forwards=count)
+        save(c.out, result, "x")
+        return result
+    except (Exception, KeyboardInterrupt) as exc:
+        result.update(complete=False, error=str(exc), batched_forwards=count)
+        save(partial, result)
+        for report in result["per_seed"]:
+            if not report["complete"]:
+                save(f"{c.out}.seed-{report['seed']}.partial", report)
+        raise
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task", choices=GUIDE, required=True)
+    for name in ("receiver", "sender", "receiver-rev", "sender-rev", "out", "rows-out"):
+        parser.add_argument("--" + name, required=True)
+    parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--seeds", type=int, nargs="+")
+    parser.add_argument("--prescreen", type=float, default=0.75)
+    parser.add_argument("--sender-layers", nargs="+")
+    parser.add_argument("--target-layers", nargs="+", default=["0", "embed"])
+    args = vars(parser.parse_args(argv))
+    args["seeds"] = tuple(args["seeds"] or (range(1) if args["smoke"] else range(5)))
+    args["sender_layers"] = args["sender_layers"] or (
+        ["11"] if args["smoke"] else ["11", "17", "21"]
+    )
+    for key in ("sender_layers", "target_layers"):
+        args[key] = tuple(
+            int(v) if v.isdecimal() else v for group in args[key] for v in group.split(",")
+        )
+    config = Config(**args)
+    config.validate()
+    return config
+
+
+def main(argv=None):
+    c = parse_args(argv)
+    require_new(c)
+    run_concept_bridge(
+        c,
+        HFBackend(c.receiver, c.receiver_rev, c.device),
+        HFBackend(c.sender, c.sender_rev, c.device),
+    )
+
+
+if __name__ == "__main__":
+    main()
