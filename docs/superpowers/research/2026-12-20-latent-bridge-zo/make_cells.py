@@ -1,3 +1,4 @@
+# ruff: noqa  (one-off derivation script, kept verbatim for traceability)
 import json,sys,hashlib,math,statistics as st
 tw_p,rg_p,out=sys.argv[1:4]
 sha=lambda p: hashlib.sha256(open(p,"rb").read()).hexdigest()
