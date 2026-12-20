@@ -78,6 +78,15 @@ Layer = int | str
 Rank = int | str
 
 
+def validate_game_alphas(alphas: Sequence[float]) -> None:
+    if not alphas or any(not math.isfinite(a) or a <= 0 for a in alphas):
+        raise ValueError("Game alphas must be finite and strictly positive (at least one required)")
+    if len(set(alphas)) != len(alphas):
+        raise ValueError("Duplicate game alphas are not allowed")
+    if any(a >= b for a, b in zip(alphas[:-1], alphas[1:], strict=True)):
+        raise ValueError("Game alphas must be strictly increasing")
+
+
 @dataclass(frozen=True)
 class Config:
     receiver: str
@@ -94,6 +103,7 @@ class Config:
     target_layer_filter: tuple[Layer, ...] | None = None
     sites: tuple[str, ...] = vocab.SITES
     game_ranks: tuple[Rank, ...] = GAME_RANKS
+    game_alphas: tuple[float, ...] = GAME_ALPHAS
 
     @property
     def sender_layers(self) -> tuple[int, ...]:
@@ -120,6 +130,7 @@ class Config:
         return ALPHAS
 
     def validate(self) -> None:
+        validate_game_alphas(self.game_alphas)
         if not self.seeds or min(self.seeds) < 0 or len(set(self.seeds)) != len(self.seeds):
             raise ValueError("Expected distinct nonnegative seeds")
         if self.batch_size < 4:
@@ -477,7 +488,7 @@ def planned_cell_forwards(config: Config, n_names: int, splits: Sequence[Split])
         for _, _, valid_names, valid_templates in inner_partitions(split)
     )
     game_batches = math.ceil(n_names * N_LABELS / config.batch_size)
-    inner = inner_batches * len(config.target_layers) * len(GAME_ALPHAS)
+    inner = inner_batches * len(config.target_layers) * len(config.game_alphas)
     outer = (
         game_batches * len(config.target_layers) * len(config.game_ranks)
         * len(SELECTION_MODES) * (K + 3)
@@ -744,12 +755,12 @@ def prepare_inner_games(
 @torch.no_grad()
 def select_game_lambda(
     receiver: HFBackend, x: Tensor, targets: dict[Layer, Tensor], split: Split,
-    n_templates: int, games: Sequence[InnerGame],
+    n_templates: int, games: Sequence[InnerGame], game_alphas: Sequence[float] = GAME_ALPHAS,
 ) -> dict:
     """Maximize pooled inner intact logp, sharing a spectral ridge path across targets."""
     widths = [v.shape[1] for v in targets.values()]
     y = torch.cat(list(targets.values()), dim=1)
-    totals = {layer: dict.fromkeys(GAME_ALPHAS, 0.0) for layer in targets}
+    totals = {layer: dict.fromkeys(game_alphas, 0.0) for layer in targets}
     count = 0
     for game, axes in zip(games, inner_partitions(split), strict=True):
         train_names, train_templates, valid_names, valid_templates = axes
@@ -769,7 +780,7 @@ def select_game_lambda(
             eigen, basis = torch.linalg.eigh(a.T @ a)
             left, right = validation_x @ basis, basis.T @ (a.T @ b)
         eigen = eigen.clamp_min(0)
-        for alpha in GAME_ALPHAS:
+        for alpha in game_alphas:
             predicted = (left / (eigen + alpha * scale)) @ right + ym
             for (layer, native), vectors in zip(
                 targets.items(), predicted.split(widths, dim=1), strict=True
@@ -787,9 +798,9 @@ def select_game_lambda(
             "alpha": best,
             "lambda": best * scale,
             "lambda_scale": scale,
-            "lambda_at_grid_edge": best in (min(GAME_ALPHAS), max(GAME_ALPHAS)),
+            "lambda_at_grid_edge": best in (min(game_alphas), max(game_alphas)),
             "lambda_selection_criterion": "mean_logp_correct_intact",
-            **criterion_report(GAME_ALPHAS, list(means.values()), maximize=True),
+            **criterion_report(game_alphas, list(means.values()), maximize=True),
         }
     return selections
 
@@ -1059,7 +1070,9 @@ def fit_source(
         if inner_games is None:
             selection = select_lambda(x, y, split, n_templates, config.alphas)
         else:
-            selection = select_game_lambda(receiver, x, y, split, n_templates, inner_games[fold])
+            selection = select_game_lambda(
+                receiver, x, y, split, n_templates, inner_games[fold], config.game_alphas
+            )
         shuffled_train = pair_indices(
             [permutation[n] for n in split.train_names],
             split.train_templates,
@@ -1299,7 +1312,8 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
             "game fields are relative paths to the reconstruction selection data. "
             "Game selection maximizes mean intact "
             "logp_correct pooled over inner validation rows, with ties resolved by smaller alpha. "
-            "The inner game uses full rank and alpha in {0.1, 1, 10, 100}; "
+            "The inner game uses full rank and alpha in "
+            f"{{{', '.join(str(a).removesuffix('.0') for a in config.game_alphas)}}}; "
             "rank 8 reuses that alpha. "
             "Each inner game uses the validation names and templates of that partition, with "
             "candidates drawn only from its validation names. The correct label is (n + j) mod 4 "
@@ -1343,7 +1357,7 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
         "reconstruction_ranks": config.ranks,
         "game_ranks": config.game_ranks,
         "selection_modes": SELECTION_MODES,
-        "game_alpha_grid": GAME_ALPHAS,
+        "game_alpha_grid": config.game_alphas,
         "alpha_grid": config.alphas,
         "game_templates_per_name": N_LABELS,
         "derangements": K,
@@ -1685,6 +1699,7 @@ def parse_args(argv: Sequence[str] | None = None) -> Config:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--rows-out")
+    parser.add_argument("--game-alphas", type=float, nargs="+", default=GAME_ALPHAS)
     for option, dest, choices in (
         ("sender-layers", "sender_layer_filter", SENDER_LAYERS),
         ("target-layers", "target_layer_filter", TARGET_LAYERS),
@@ -1703,6 +1718,7 @@ def parse_args(argv: Sequence[str] | None = None) -> Config:
                 for group in values for value in group.split(",")
             )
     args["seeds"] = tuple(args["seeds"] or ((0,) if args["smoke"] else (0, 1, 2, 3, 4)))
+    args["game_alphas"] = tuple(sorted(args["game_alphas"]))
     config = Config(**args)
     config.validate()
     return config

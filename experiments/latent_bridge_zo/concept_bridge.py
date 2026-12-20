@@ -90,8 +90,10 @@ class Config:
     sender_layers: tuple = (11, 17, 21)
     target_layers: tuple = (0, "embed")
     prescreen: float = 0.75
+    game_alphas: tuple[float, ...] = ridge.GAME_ALPHAS
 
     def validate(self):
+        ridge.validate_game_alphas(self.game_alphas)
         if self.task not in GUIDE or not 0 <= self.prescreen <= 1 or self.batch_size < 4:
             raise ValueError("Invalid task, batch size or threshold")
         if not self.seeds or min(self.seeds) < 0 or len(set(self.seeds)) != len(self.seeds):
@@ -622,9 +624,9 @@ def planned_forwards(c, ds, keyword_map, before_screen):
                         )
                     )
                 # Both tasks score intact, shuffled and six donors. T2 adds identity.
-                identity_selection = 0 if ds.described else len(ridge.GAME_ALPHAS) * inner
+                identity_selection = 0 if ds.described else len(c.game_alphas) * inner
                 cell = (
-                    len(ridge.GAME_ALPHAS) * inner
+                    len(c.game_alphas) * inner
                     + identity_selection
                     + b * (8 if ds.described else 9)
                 )
@@ -664,7 +666,9 @@ def fit(c, ds, receiver, split, games, x, y, layer, shuffle):
     shuffled = ridge.pair_indices(
         [shuffle[n] for n in split.train_names], split.train_templates, ds.width, x.device
     )
-    selection = ridge.select_game_lambda(receiver, x, {layer: y}, split, ds.width, games)[layer]
+    selection = ridge.select_game_lambda(
+        receiver, x, {layer: y}, split, ds.width, games, c.game_alphas
+    )[layer]
     diagnostic = ridge.select_lambda(x, {layer: y}, split, ds.width, ridge.ALPHAS)[layer]
     outcomes = [y[train], y[shuffled]]
     model = ridge.ridge_fit(x[train], torch.cat(outcomes, 1), selection["lambda"])
@@ -850,7 +854,7 @@ def score_cell(c, ds, receiver, x, y, identity, split, game, games, layer):
     vectors = {"intact": predictions[0], "shuffled_fit": predictions[1]}
     if identity is not None:
         criterion = ridge.select_game_lambda(
-            receiver, x, {layer: identity}, split, ds.width, games
+            receiver, x, {layer: identity}, split, ds.width, games, c.game_alphas
         )[layer]
         train = ridge.pair_indices(split.train_names, split.train_templates, ds.width, x.device)
         identity_model = ridge.ridge_fit(x[train], identity[train], criterion["lambda"])
@@ -956,6 +960,7 @@ def run_concept_bridge(c, receiver, sender, stimuli=None):
     result = {
         "complete": False,
         "config": asdict(c),
+        "game_alpha_grid": c.game_alphas,
         "reading_notes": NOTES,
         "outcome_guide": GUIDE[c.task],
         "code_sha256": ridge.code_sha256(),
@@ -1182,8 +1187,10 @@ def parse_args(argv=None):
     parser.add_argument("--prescreen", type=float, default=0.75)
     parser.add_argument("--sender-layers", nargs="+")
     parser.add_argument("--target-layers", nargs="+", default=["0", "embed"])
+    parser.add_argument("--game-alphas", type=float, nargs="+", default=ridge.GAME_ALPHAS)
     args = vars(parser.parse_args(argv))
     args["seeds"] = tuple(args["seeds"] or (range(1) if args["smoke"] else range(5)))
+    args["game_alphas"] = tuple(sorted(args["game_alphas"]))
     args["sender_layers"] = args["sender_layers"] or (
         ["11"] if args["smoke"] else ["11", "17", "21"]
     )
