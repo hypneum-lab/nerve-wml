@@ -1,0 +1,423 @@
+{
+ "_notes": "Deranged pools four draws. Eta squared is one-way on 0/1 rows, descriptive; the template factor is (seed, template).",
+ "ridge_rows_full_by_label": {
+  "cells": {
+   "held_out_names|final_token|S21|T0|rank_full": {
+    "acc_by_correct_label": {
+     "deranged": {
+      "A": 0.8304,
+      "B": 0.014,
+      "C": 0.0122,
+      "D": 0.1035
+     },
+     "deranged_in_candidates": {
+      "A": 0.6923,
+      "B": 0.0028,
+      "C": 0.0098,
+      "D": 0.0615
+     },
+     "intact": {
+      "A": 0.9259,
+      "B": 0.1748,
+      "C": 0.2322,
+      "D": 0.3538
+     },
+     "native": {
+      "A": 1.0,
+      "B": 0.9902,
+      "C": 1.0,
+      "D": 1.0
+     },
+     "no_message": {
+      "A": 0.9077,
+      "B": 0.0308,
+      "C": 0.0224,
+      "D": 0.0168
+     },
+     "shuffled_fit": {
+      "A": 0.8098,
+      "B": 0.0098,
+      "C": 0.0224,
+      "D": 0.1301
+     },
+     "text": {
+      "A": 1.0,
+      "B": 0.9944,
+      "C": 1.0,
+      "D": 1.0
+     }
+    },
+    "acc_correct_label_not_A": {
+     "deranged": {
+      "accuracy": 0.0432,
+      "correct": 371,
+      "total": 8580
+     },
+     "deranged_in_candidates": {
+      "accuracy": 0.0247,
+      "correct": 53,
+      "total": 2145
+     },
+     "intact": {
+      "accuracy": 0.2536,
+      "correct": 544,
+      "total": 2145
+     },
+     "native": {
+      "accuracy": 0.9967,
+      "correct": 2138,
+      "total": 2145
+     },
+     "no_message": {
+      "accuracy": 0.0233,
+      "correct": 50,
+      "total": 2145
+     },
+     "shuffled_fit": {
+      "accuracy": 0.0541,
+      "correct": 116,
+      "total": 2145
+     },
+     "text": {
+      "accuracy": 0.9981,
+      "correct": 2141,
+      "total": 2145
+     }
+    },
+    "descriptive_eta_squared": {
+     "correct_label": 0.3646,
+     "name": 0.0923,
+     "template": 0.0671
+    },
+    "not_A_intact_minus_by_name": {
+     "deranged": {
+      "mean": 0.2104,
+      "n_names": 143,
+      "se": 0.0155
+     },
+     "no_message": {
+      "mean": 0.2303,
+      "n_names": 143,
+      "se": 0.0174
+     }
+    }
+   },
+   "held_out_names|final_token|S21|Tembed|rank_full": {
+    "acc_by_correct_label": {
+     "deranged": {
+      "A": 0.822,
+      "B": 0.0192,
+      "C": 0.0245,
+      "D": 0.0906
+     },
+     "deranged_in_candidates": {
+      "A": 0.614,
+      "B": 0.0042,
+      "C": 0.0112,
+      "D": 0.0448
+     },
+     "intact": {
+      "A": 0.9483,
+      "B": 0.2434,
+      "C": 0.3371,
+      "D": 0.4266
+     },
+     "native": {
+      "A": 1.0,
+      "B": 0.9944,
+      "C": 1.0,
+      "D": 1.0
+     },
+     "no_message": {
+      "A": 0.9077,
+      "B": 0.0308,
+      "C": 0.0224,
+      "D": 0.0168
+     },
+     "shuffled_fit": {
+      "A": 0.9063,
+      "B": 0.0084,
+      "C": 0.021,
+      "D": 0.0573
+     },
+     "text": {
+      "A": 1.0,
+      "B": 0.9944,
+      "C": 1.0,
+      "D": 1.0
+     }
+    },
+    "acc_correct_label_not_A": {
+     "deranged": {
+      "accuracy": 0.0448,
+      "correct": 384,
+      "total": 8580
+     },
+     "deranged_in_candidates": {
+      "accuracy": 0.02,
+      "correct": 43,
+      "total": 2145
+     },
+     "intact": {
+      "accuracy": 0.3357,
+      "correct": 720,
+      "total": 2145
+     },
+     "native": {
+      "accuracy": 0.9981,
+      "correct": 2141,
+      "total": 2145
+     },
+     "no_message": {
+      "accuracy": 0.0233,
+      "correct": 50,
+      "total": 2145
+     },
+     "shuffled_fit": {
+      "accuracy": 0.0289,
+      "correct": 62,
+      "total": 2145
+     },
+     "text": {
+      "accuracy": 0.9981,
+      "correct": 2141,
+      "total": 2145
+     }
+    },
+    "descriptive_eta_squared": {
+     "correct_label": 0.2984,
+     "name": 0.1088,
+     "template": 0.1147
+    },
+    "not_A_intact_minus_by_name": {
+     "deranged": {
+      "mean": 0.2909,
+      "n_names": 143,
+      "se": 0.0165
+     },
+     "no_message": {
+      "mean": 0.3124,
+      "n_names": 143,
+      "se": 0.0182
+     }
+    }
+   },
+   "held_out_names|name_last_token|S11|T0|rank_full": {
+    "acc_by_correct_label": {
+     "deranged": {
+      "A": 0.793,
+      "B": 0.0136,
+      "C": 0.0126,
+      "D": 0.1227
+     },
+     "deranged_in_candidates": {
+      "A": 0.4042,
+      "B": 0.0014,
+      "C": 0.0042,
+      "D": 0.042
+     },
+     "intact": {
+      "A": 0.972,
+      "B": 0.4098,
+      "C": 0.5427,
+      "D": 0.6559
+     },
+     "native": {
+      "A": 1.0,
+      "B": 0.9902,
+      "C": 1.0,
+      "D": 1.0
+     },
+     "no_message": {
+      "A": 0.9077,
+      "B": 0.0308,
+      "C": 0.0224,
+      "D": 0.0168
+     },
+     "shuffled_fit": {
+      "A": 0.8392,
+      "B": 0.0056,
+      "C": 0.0098,
+      "D": 0.0909
+     },
+     "text": {
+      "A": 1.0,
+      "B": 0.9944,
+      "C": 1.0,
+      "D": 1.0
+     }
+    },
+    "acc_correct_label_not_A": {
+     "deranged": {
+      "accuracy": 0.0497,
+      "correct": 426,
+      "total": 8580
+     },
+     "deranged_in_candidates": {
+      "accuracy": 0.0159,
+      "correct": 34,
+      "total": 2145
+     },
+     "intact": {
+      "accuracy": 0.5361,
+      "correct": 1150,
+      "total": 2145
+     },
+     "native": {
+      "accuracy": 0.9967,
+      "correct": 2138,
+      "total": 2145
+     },
+     "no_message": {
+      "accuracy": 0.0233,
+      "correct": 50,
+      "total": 2145
+     },
+     "shuffled_fit": {
+      "accuracy": 0.0354,
+      "correct": 76,
+      "total": 2145
+     },
+     "text": {
+      "accuracy": 0.9981,
+      "correct": 2141,
+      "total": 2145
+     }
+    },
+    "descriptive_eta_squared": {
+     "correct_label": 0.1888,
+     "name": 0.1248,
+     "template": 0.1646
+    },
+    "not_A_intact_minus_by_name": {
+     "deranged": {
+      "mean": 0.4865,
+      "n_names": 143,
+      "se": 0.0184
+     },
+     "no_message": {
+      "mean": 0.5128,
+      "n_names": 143,
+      "se": 0.0198
+     }
+    }
+   },
+   "held_out_names|name_last_token|S21|T0|rank_full": {
+    "acc_by_correct_label": {
+     "deranged": {
+      "A": 0.785,
+      "B": 0.0136,
+      "C": 0.015,
+      "D": 0.1266
+     },
+     "deranged_in_candidates": {
+      "A": 0.3762,
+      "B": 0.0014,
+      "C": 0.0028,
+      "D": 0.0378
+     },
+     "intact": {
+      "A": 0.9706,
+      "B": 0.4084,
+      "C": 0.5413,
+      "D": 0.6462
+     },
+     "native": {
+      "A": 1.0,
+      "B": 0.9902,
+      "C": 1.0,
+      "D": 1.0
+     },
+     "no_message": {
+      "A": 0.9077,
+      "B": 0.0308,
+      "C": 0.0224,
+      "D": 0.0168
+     },
+     "shuffled_fit": {
+      "A": 0.8364,
+      "B": 0.0056,
+      "C": 0.0084,
+      "D": 0.1203
+     },
+     "text": {
+      "A": 1.0,
+      "B": 0.9944,
+      "C": 1.0,
+      "D": 1.0
+     }
+    },
+    "acc_correct_label_not_A": {
+     "deranged": {
+      "accuracy": 0.0517,
+      "correct": 444,
+      "total": 8580
+     },
+     "deranged_in_candidates": {
+      "accuracy": 0.014,
+      "correct": 30,
+      "total": 2145
+     },
+     "intact": {
+      "accuracy": 0.5319,
+      "correct": 1141,
+      "total": 2145
+     },
+     "native": {
+      "accuracy": 0.9967,
+      "correct": 2138,
+      "total": 2145
+     },
+     "no_message": {
+      "accuracy": 0.0233,
+      "correct": 50,
+      "total": 2145
+     },
+     "shuffled_fit": {
+      "accuracy": 0.0448,
+      "correct": 96,
+      "total": 2145
+     },
+     "text": {
+      "accuracy": 0.9981,
+      "correct": 2141,
+      "total": 2145
+     }
+    },
+    "descriptive_eta_squared": {
+     "correct_label": 0.1878,
+     "name": 0.1254,
+     "template": 0.1738
+    },
+    "not_A_intact_minus_by_name": {
+     "deranged": {
+      "mean": 0.4802,
+      "n_names": 143,
+      "se": 0.0183
+     },
+     "no_message": {
+      "mean": 0.5086,
+      "n_names": 143,
+      "se": 0.0196
+     }
+    }
+   }
+  },
+  "cross_check": {
+   "cells_compared": 2560,
+   "mismatches": 0,
+   "pairing_errors": 0,
+   "passed": true,
+   "shared_controls_compared": 200
+  },
+  "source": {
+   "file": "ridge_rows-full-20261220b.json",
+   "inputs_sha256": {
+    "rows": "8b9443521b4e00d5b3282383e1294867513cb3b0b36ad7f6ee59c3b45de6f8f5",
+    "script": "b0a7d631f7f421c94c6974c335b491787d824aa1c70668e75d0e2919dbdc3646",
+    "summary": "8e6239925cb2d7b2733aef68ba7adaeca384c8202f9a694430000608b5bd4275"
+   },
+   "sha256": "fdb0178acce211a4b84604a39d024fd070c4a1d25affbe9ae450dd9f35fb08d4"
+  }
+ }
+}
