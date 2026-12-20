@@ -65,6 +65,8 @@ TARGET_LAYERS = (0, 2, 4, "embed")
 RANKS = (8, 16, 32, 64, "full")
 GAME_RANKS = (8, "full")
 ALPHAS = tuple(10.0**power for power in range(-6, 4))
+GAME_ALPHAS = (0.1, 1.0, 10.0, 100.0)
+SELECTION_MODES = ("reconstruction", "game")
 REGIMES = ("held_out_names", "seen_names")
 K = 4
 N_FOLDS = 4
@@ -88,14 +90,22 @@ class Config:
     device: str = "cuda"
     smoke: bool = False
     rows_out: str | None = None
+    sender_layer_filter: tuple[int, ...] | None = None
+    target_layer_filter: tuple[Layer, ...] | None = None
+    sites: tuple[str, ...] = vocab.SITES
+    game_ranks: tuple[Rank, ...] = GAME_RANKS
 
     @property
     def sender_layers(self) -> tuple[int, ...]:
-        return (23,) if self.smoke else SENDER_LAYERS
+        return self.sender_layer_filter or ((23,) if self.smoke else SENDER_LAYERS)
 
     @property
     def target_layers(self) -> tuple[Layer, ...]:
-        return (0, "embed") if self.smoke else TARGET_LAYERS
+        return self.target_layer_filter or ((0, "embed") if self.smoke else TARGET_LAYERS)
+
+    @property
+    def control_layers(self) -> tuple[Layer, ...]:
+        return tuple(dict.fromkeys((0, *self.target_layers)))
 
     @property
     def templates(self) -> tuple[str, ...]:
@@ -114,6 +124,16 @@ class Config:
             raise ValueError("Expected distinct nonnegative seeds")
         if self.batch_size < 4:
             raise ValueError("Expected batch size >= 4")
+        for values, allowed in (
+            (self.sender_layers, SENDER_LAYERS),
+            (self.target_layers, TARGET_LAYERS),
+            (self.sites, vocab.SITES),
+            (self.game_ranks, GAME_RANKS),
+        ):
+            if not values or len(set(values)) != len(values) or not set(values) <= set(allowed):
+                raise ValueError(f"Expected distinct choices from {allowed}: {values}")
+        if self.sender_layer_filter == () or self.target_layer_filter == ():
+            raise ValueError("Layer filters must be nonempty")
         for revision in (self.receiver_rev, self.sender_rev):
             if not re.fullmatch(r"[0-9a-fA-F]{40}", revision):
                 raise ValueError("Expected 40-hex model revisions")
@@ -346,6 +366,35 @@ def scale_diagnostics(x: Tensor, y: Tensor) -> dict:
     }
 
 
+def inner_partitions(split: Split):
+    """Yield inner training and validation axes inside the outer training product."""
+    by_template = bool(split.inner_validation_templates)
+    folds = split.inner_validation_templates if by_template else split.inner_validation_names
+    pool = split.train_templates if by_template else split.train_names
+    if (
+        set(split.train_templates) & set(split.test_templates)
+        or (not by_template and set(split.train_names) & set(split.test_names))
+        or sorted(i for fold in folds for i in fold) != sorted(pool)
+    ):
+        raise RuntimeError("Inner validation must partition the outer training axis")
+    for fold in folds:
+        rest = tuple(i for i in pool if i not in fold)
+        if by_template:
+            yield split.train_names, rest, split.train_names, fold
+        else:
+            yield rest, split.train_templates, fold, split.train_templates
+
+
+def criterion_report(alphas: Sequence[float], values: Sequence[float], *, maximize: bool) -> dict:
+    ordered = sorted(zip(alphas, values, strict=True), key=lambda p: (
+        -p[1] if maximize else p[1], p[0]
+    ))
+    return {
+        "inner_criterion_by_alpha": dict(zip(map(str, alphas), values, strict=True)),
+        "inner_best_second_gap": abs(ordered[0][1] - ordered[1][1]) if len(ordered) > 1 else None,
+    }
+
+
 def select_lambda(
     x: Tensor,
     targets: dict[Layer, Tensor],
@@ -354,24 +403,15 @@ def select_lambda(
     alphas: Sequence[float],
 ):
     """Inner CV over names or templates, with alpha scaled on each inner training set."""
-    by_template = bool(split.inner_validation_templates)
-    folds = split.inner_validation_templates if by_template else split.inner_validation_names
-    pool = split.train_templates if by_template else split.train_names
-    if sorted(i for fold in folds for i in fold) != sorted(pool):
-        raise RuntimeError("Inner validation must partition the outer training axis")
     widths = [v.shape[1] for v in targets.values()]
     y = torch.cat(list(targets.values()), dim=1)
     errors = torch.zeros((len(alphas), len(widths)), device=x.device, dtype=torch.float64)
     centred_errors = torch.zeros_like(errors)
     centred_defined = torch.ones(len(widths), device=x.device, dtype=torch.bool)
-    for fold in folds:
-        rest = [i for i in pool if i not in fold]
-        if by_template:
-            train = pair_indices(split.train_names, rest, n_templates, x.device)
-            valid = pair_indices(split.train_names, fold, n_templates, x.device)
-        else:
-            train = pair_indices(rest, split.train_templates, n_templates, x.device)
-            valid = pair_indices(fold, split.train_templates, n_templates, x.device)
+    partitions = list(inner_partitions(split))
+    for train_names, train_templates, valid_names, valid_templates in partitions:
+        train = pair_indices(train_names, train_templates, n_templates, x.device)
+        valid = pair_indices(valid_names, valid_templates, n_templates, x.device)
         a, b = x[train].double(), y[train].double()
         scale = lambda_scale(a)
         xm, ym = a.mean(0), b.mean(0)
@@ -397,8 +437,8 @@ def select_lambda(
             squared = torch.stack([delta.square().sum() for delta in residual.split(widths, dim=1)])
             errors[i] += squared / norms
             centred_errors[i] += squared / centred_norms
-    errors = (errors / len(folds)).sqrt()
-    centred_errors = (centred_errors / len(folds)).sqrt()
+    errors = (errors / len(partitions)).sqrt()
+    centred_errors = (centred_errors / len(partitions)).sqrt()
     uncentred_best = errors.argmin(dim=0).tolist()
     centred_best = centred_errors.argmin(dim=0).tolist()
     defined = centred_defined.tolist()
@@ -420,9 +460,29 @@ def select_lambda(
                 "centred" if best[j] != uncentred_best[j] else "uncentred"
             ),
             "uncentred_argmin_alpha": alphas[uncentred_best[j]],
+            **criterion_report(
+                alphas, (centred_errors if defined[j] and best[j] != uncentred_best[j]
+                         else errors)[:, j].tolist(), maximize=False,
+            ),
         }
         for j, layer in enumerate(targets)
     }
+
+
+def planned_cell_forwards(config: Config, n_names: int, splits: Sequence[Split]) -> tuple[int, int]:
+    """Inner and outer game forwards for one site and sender layer in one regime."""
+    inner_batches = sum(
+        math.ceil(len(valid_names) * len(valid_templates) / config.batch_size)
+        for split in splits
+        for _, _, valid_names, valid_templates in inner_partitions(split)
+    )
+    game_batches = math.ceil(n_names * N_LABELS / config.batch_size)
+    inner = inner_batches * len(config.target_layers) * len(GAME_ALPHAS)
+    outer = (
+        game_batches * len(config.target_layers) * len(config.game_ranks)
+        * len(SELECTION_MODES) * (K + 3)
+    )
+    return inner, outer
 
 
 def planned_forwards(config: Config, n_names: int, n_receiver_layers: int = 28) -> dict[str, int]:
@@ -430,17 +490,19 @@ def planned_forwards(config: Config, n_names: int, n_receiver_layers: int = 28) 
     capture = 3 * math.ceil(n_names * len(config.templates) / config.batch_size)
     checks = len(check_layers(n_receiver_layers)) + 4
     game_batches = math.ceil(n_names * N_LABELS / config.batch_size)
-    game_cells = (
-        len(vocab.SITES) * len(config.sender_layers) * len(config.target_layers) * len(GAME_RANKS)
-    )
-    # Per regime: text, no message, literal, filler identity, shifted; native and mean per k;
-    # Per fitted cell: intact, K derangements, one candidate donor, rank-matched shuffled fit.
+    source_cells = len(config.sites) * len(config.sender_layers)
+    # Inner games have the same partition sizes for every seed, independent of order.
+    partitions = make_splits(n_names, len(config.templates), np.random.default_rng(0))
+    cell_counts = [planned_cell_forwards(config, n_names, splits) for splits in partitions.values()]
+    inner_forwards = source_cells * sum(inner for inner, _ in cell_counts)
     per_seed = (
-        len(REGIMES) * game_batches * (5 + 2 * len(config.target_layers) + game_cells * (K + 3))
+        len(REGIMES) * game_batches * (5 + 2 * len(config.control_layers))
+        + source_cells * sum(inner + outer for inner, outer in cell_counts)
     )
     return {
         "shared_capture": capture,
         "shared_graft_checks": checks,
+        "inner_game_per_seed": inner_forwards,
         "per_seed": per_seed,
         "total": capture + checks + len(config.seeds) * per_seed,
     }
@@ -497,20 +559,39 @@ def capture_pairs(
     ]
     parts_x: dict = {}
     parts_y: dict = {}
-    errors = {str(k): 0.0 for k in config.target_layers}
+    errors = {str(k): 0.0 for k in config.control_layers}
     checks["question_invariance"] = {
         "relative_tolerance": RELATIVE_ATOL,
         "max_errors": errors,
         "pairs": len(rows),
     }
-    receiver_layers = [k for k in config.target_layers if isinstance(k, int)]
+    receiver_layers = [k for k in config.control_layers if isinstance(k, int)]
+    checks["tokenization_audit"] = [
+        {
+            "target": e.target,
+            "template": e.template,
+            "sender_sites": {
+                site: {
+                    "token_index": index,
+                    "token_id": prompt.ids[index],
+                    "decoded_token": sender.tokenizer.decode([prompt.ids[index]]),
+                }
+                for site, index in (
+                    ("name_last_token", prompt.last), ("final_token", len(prompt.ids) - 1)
+                )
+            },
+        }
+        for e in rows[:3]
+        for prompt in [locate(sender, e, source_only=True)]
+    ]
     embedding = receiver.model.get_input_embeddings()
     for group in batches(rows, config.batch_size):
         sender_tokens = vocab.token_batch(
             sender, [locate(sender, e, source_only=True) for e in group]
         )
         for key, value in capture(sender, sender_tokens, config.sender_layers, both=True).items():
-            parts_x.setdefault(key, []).append(value)
+            if key[0] in config.sites:
+                parts_x.setdefault(key, []).append(value)
         first = vocab.token_batch(receiver, [locate(receiver, e) for e in group])
         # Independently change candidate identities and order, ensuring a different question.
         changed = []
@@ -526,7 +607,7 @@ def capture_pairs(
             targets = {layer: value for (_, layer), value in states.items()}
             targets["embed"] = embedding(batch.ids[batch.rows, batch.slots]).detach()
             references.append(targets)
-        for k in config.target_layers:
+        for k in config.control_layers:
             expected, actual = references[0][k], references[1][k]
             error = compare_rows(expected, actual)
             errors[str(k)] = max(errors[str(k)], error)
@@ -588,7 +669,7 @@ def game_indices(names: Sequence[int], device: torch.device) -> Tensor:
 def score_vectors(
     receiver: HFBackend, carriers: Sequence[vocab.TokenBatch], vectors: Tensor, layer: Layer
 ) -> Tensor:
-    # One vector per (name, held-out template) row, in name-major order.
+    # One vector per recipient row, ordered identically to the carriers.
     dtype = receiver.model.get_input_embeddings().weight.dtype
     outputs = []
     start = 0
@@ -618,6 +699,113 @@ def row_metrics(logits: Tensor, rows: Sequence[Episode]) -> tuple[Tensor, Tensor
     predicted = logits.argmax(dim=-1)
     logp = logits.double().log_softmax(dim=-1).gather(-1, labels[:, None]).squeeze(-1)
     return predicted, (predicted == labels).double(), logp
+
+
+@dataclass(frozen=True)
+class InnerGame:
+    train: Tensor
+    valid: Tensor
+    rows: list[Episode]
+    carriers: list[vocab.TokenBatch]
+
+
+def prepare_inner_games(
+    config: Config, receiver: HFBackend, names: Sequence[str], split: Split,
+    rng: np.random.Generator,
+) -> list[InnerGame]:
+    """Build intact-only games from each inner validation product."""
+    games = []
+    for train_names, train_templates, valid_names, valid_templates in inner_partitions(split):
+        rows = []
+        allowed_names = {names[n] for n in valid_names}
+        for n in valid_names:
+            for j, t in enumerate(valid_templates):
+                episode = make_episode(names, n, t, valid_names, rng)
+                others = [name for name in episode.candidates if name != episode.target]
+                others.insert((n + j) % N_LABELS, episode.target)
+                episode = replace(episode, candidates=tuple(others))
+                if (episode.target != names[n] or episode.template != t
+                        or not set(episode.candidates) <= allowed_names):
+                    raise RuntimeError("Inner game episode escaped validation product")
+                rows.append(episode)
+        carriers = [
+            vocab.token_batch(receiver, [locate(receiver, e, carrier=True) for e in group])
+            for group in batches(rows, config.batch_size)
+        ]
+        n_templates = len(config.templates)
+        games.append(InnerGame(
+            pair_indices(train_names, train_templates, n_templates, receiver.device),
+            pair_indices(valid_names, valid_templates, n_templates, receiver.device),
+            rows, carriers,
+        ))
+    return games
+
+
+@torch.no_grad()
+def select_game_lambda(
+    receiver: HFBackend, x: Tensor, targets: dict[Layer, Tensor], split: Split,
+    n_templates: int, games: Sequence[InnerGame],
+) -> dict:
+    """Maximize pooled inner intact logp, sharing a spectral ridge path across targets."""
+    widths = [v.shape[1] for v in targets.values()]
+    y = torch.cat(list(targets.values()), dim=1)
+    totals = {layer: dict.fromkeys(GAME_ALPHAS, 0.0) for layer in targets}
+    count = 0
+    for game, axes in zip(games, inner_partitions(split), strict=True):
+        train_names, train_templates, valid_names, valid_templates = axes
+        train = pair_indices(train_names, train_templates, n_templates, x.device)
+        valid = pair_indices(valid_names, valid_templates, n_templates, x.device)
+        if not torch.equal(game.train, train) or not torch.equal(game.valid, valid):
+            raise RuntimeError("Inner game indices escaped validation product")
+        a, b = x[train].double(), y[train].double()
+        scale = lambda_scale(a)
+        xm, ym = a.mean(0), b.mean(0)
+        a, b = a - xm, b - ym
+        validation_x = x[valid].double() - xm
+        if a.shape[0] < a.shape[1]:
+            eigen, basis = torch.linalg.eigh(a @ a.T)
+            left, right = (validation_x @ a.T) @ basis, basis.T @ b
+        else:
+            eigen, basis = torch.linalg.eigh(a.T @ a)
+            left, right = validation_x @ basis, basis.T @ (a.T @ b)
+        eigen = eigen.clamp_min(0)
+        for alpha in GAME_ALPHAS:
+            predicted = (left / (eigen + alpha * scale)) @ right + ym
+            for (layer, native), vectors in zip(
+                targets.items(), predicted.split(widths, dim=1), strict=True
+            ):
+                logits = score_vectors(receiver, game.carriers, vectors.to(native.dtype), layer)
+                totals[layer][alpha] += float(row_metrics(logits, game.rows)[2].sum())
+        count += len(game.rows)
+    train = pair_indices(split.train_names, split.train_templates, n_templates, x.device)
+    scale = lambda_scale(x[train])
+    selections = {}
+    for layer, sums in totals.items():
+        means = {alpha: total / count for alpha, total in sums.items()}
+        best = min(means, key=lambda alpha: (-means[alpha], alpha))
+        selections[layer] = {
+            "alpha": best,
+            "lambda": best * scale,
+            "lambda_scale": scale,
+            "lambda_at_grid_edge": best in (min(GAME_ALPHAS), max(GAME_ALPHAS)),
+            "lambda_selection_criterion": "mean_logp_correct_intact",
+            **criterion_report(GAME_ALPHAS, list(means.values()), maximize=True),
+        }
+    return selections
+
+
+def norm_diagnostics(predicted: Tensor, native: Tensor) -> dict:
+    predicted, native = predicted.double(), native.double()
+    predicted_norm = float(predicted.norm(dim=1).mean())
+    native_norm = float(native.norm(dim=1).mean())
+    return {
+        "mean_predicted_l2_norm": predicted_norm,
+        "mean_native_l2_norm": native_norm,
+        "predicted_native_norm_ratio": predicted_norm / native_norm if native_norm else None,
+        "mean_predicted_native_cosine": float(
+            torch.nn.functional.cosine_similarity(predicted, native, dim=1).mean()
+        ),
+    }
 
 
 def summarize(
@@ -850,6 +1038,9 @@ def fit_source(
     splits: Sequence[Split],
     n_names: int,
     permutations: Sequence[dict[int, int]],
+    *,
+    receiver: HFBackend | None = None,
+    inner_games: Sequence[Sequence[InnerGame]] | None = None,
 ):
     """Fit each outer split independently and assemble out-of-fold game vectors."""
     n_templates = len(config.templates)
@@ -857,7 +1048,7 @@ def fit_source(
     predictions = {
         (k, r): torch.empty((n_names * N_LABELS, v.shape[1]), device=v.device, dtype=v.dtype)
         for k, v in y.items()
-        for r in GAME_RANKS
+        for r in config.game_ranks
     }
     shuffled = {key: torch.empty_like(value) for key, value in predictions.items()}
     for fold, (split, permutation) in enumerate(zip(splits, permutations, strict=True)):
@@ -865,7 +1056,10 @@ def fit_source(
         test = pair_indices(split.test_names, split.test_templates, n_templates, x.device)
         game = game_indices(split.test_names, x.device)
         train_x, test_x = x[train], x[test]
-        selection = select_lambda(x, y, split, n_templates, config.alphas)
+        if inner_games is None:
+            selection = select_lambda(x, y, split, n_templates, config.alphas)
+        else:
+            selection = select_game_lambda(receiver, x, y, split, n_templates, inner_games[fold])
         shuffled_train = pair_indices(
             [permutation[n] for n in split.train_names],
             split.train_templates,
@@ -877,13 +1071,14 @@ def fit_source(
             train_y, test_y = target[train], target[test]
             versions = reduced_rank_versions(model, train_x, config.ranks)
             svd_versions = rank_versions(model, config.ranks)
-            bad_versions = reduced_rank_versions(bad, train_x, GAME_RANKS)
+            bad_versions = reduced_rank_versions(bad, train_x, config.game_ranks)
             data = {"train": (train_x, train_y), "held_out": (test_x, test_y)}
             mean_metrics = {
                 part: reconstruction(model.b.expand_as(truth), truth, model.b)
                 for part, (_, truth) in data.items()
             }
             metrics = {}
+            norms = {}
             for rank, version in versions.items():
                 metrics[str(rank)] = {}
                 for method, fitted in (
@@ -900,8 +1095,14 @@ def fit_source(
                         }
                         for part, (inputs, truth) in data.items()
                     }
-                if rank in GAME_RANKS:
-                    predictions[(layer, rank)][game] = version.predict(test_x).to(target.dtype)
+                if rank in config.game_ranks:
+                    predicted = version.predict(test_x).to(target.dtype)
+                    predictions[(layer, rank)][game] = predicted
+                    dtype = (
+                        receiver.model.get_input_embeddings().weight.dtype
+                        if receiver is not None else target.dtype
+                    )
+                    norms[str(rank)] = norm_diagnostics(predicted.to(dtype), test_y.to(dtype))
                     shuffled[(layer, rank)][game] = (
                         bad_versions[rank].predict(test_x).to(target.dtype)
                     )
@@ -910,6 +1111,7 @@ def fit_source(
                     "fold": fold,
                     **selection[layer],
                     "ranks": metrics,
+                    "norm_diagnostics": norms,
                     "scale_diagnostics": scale_diagnostics(train_x, train_y),
                 }
             )
@@ -1029,17 +1231,19 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
     config.validate()
     require_new_outputs(config)
     if max(config.sender_layers) >= len(sender.blocks) or max(
-        k for k in config.target_layers if isinstance(k, int)
+        k for k in config.control_layers if isinstance(k, int)
     ) >= len(receiver.blocks):
         raise ValueError("Requested layer outside model block range")
     if receiver.device != sender.device:
         raise ValueError("Sender and receiver must share a run device")
     result = {
-        "schema_version": 3,
+        "schema_version": 4,
         "complete": False,
         "config": asdict(config),
         "code_sha256": code_sha256(),
         "checks": {},
+        "tokenization_audit": [],
+        "native_accuracy_by_seed": [],
         "completed_seeds": [],
         "per_seed": [],
         "rows_partial": False,
@@ -1067,8 +1271,9 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
             "orthographic features (initial, length), to be stratified offline. A null on "
             "held-out names is only interpretable if the "
             "sender-side positive control holds (seen_names, name_last_token, embed, full rank, "
-            "intact accuracy >= 0.9 for each sender block and seed). Only ranks 8 and full are "
-            "scored in the game to bound forwards; "
+            "intact accuracy >= 0.9 for each sender block and seed, reconstruction selection). "
+            "Filters that omit this cell leave the positive control unmeasured. "
+            "Game ranks are configurable within 8 and full to bound forwards; "
             "all configured ranks are measured for reconstruction using both methods. In the game "
             "W_r = W V_r V_r^T, projecting on the right (receiver/output side) with the top right "
             "singular vectors of the centred outer training fitted values Xc W, not reduced-rank "
@@ -1089,7 +1294,26 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
             "the argmin, in which case the centred argmin is selected and the criterion recorded. "
             "Centred error uses the inner training target mean; it is undefined (null) if any "
             "validation fold has zero centred target norm. Lambda = alpha * trace(Xc^T Xc) / d "
-            "is computed from each corresponding training partition. The paired contrast averages "
+            "is computed from each corresponding training partition. "
+            "Both reconstruction and game selection are reported per cell. Legacy cell fit and "
+            "game fields are relative paths to the reconstruction selection data. "
+            "Game selection maximizes mean intact "
+            "logp_correct pooled over inner validation rows, with ties resolved by smaller alpha. "
+            "The inner game uses full rank and alpha in {0.1, 1, 10, 100}; "
+            "rank 8 reuses that alpha. "
+            "Each inner game uses the validation names and templates of that partition, with "
+            "candidates drawn only from its validation names. The correct label is (n + j) mod 4 "
+            "for name index n and within-fold template index j. Labels are not exactly balanced "
+            "in seen_names inner folds. The same rows and labels are used for every alpha, "
+            "so this imbalance does not affect the comparability of their ranking. "
+            "No donor interventions are scored "
+            "in the intact-only inner criterion. Outer test names in held_out_names and the four "
+            "outer game templates in both regimes are excluded from inner selection. "
+            "The test alpha sweep is omitted to bound forwards. Norm diagnostics compare the "
+            "intact graft vectors with native target vectors in graft dtype on the same outer "
+            "test rows. The norm ratio is the ratio of mean rowwise L2 norms. "
+            "final_token indexes the final token of the rendered sender chat prompt including "
+            "the assistant generation prompt. The paired contrast averages "
             "four derangements per recipient before clustering by name. They are distinct shifts "
             "of one random order within each fold, not independent. Donor-follow for these has few "
             "eligible rows; deranged_in_candidates draws one donor from the three distractors "
@@ -1097,16 +1321,29 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
             "eligible donor positions as the corresponding deranged condition. Shared controls "
             "are stored in each seed's regime report, keyed by target_layer; cells refer to them "
             "via shared_controls_ref. Forward time measures synchronized model forwards; "
-            "fit time includes the fit, rank projections and reconstruction diagnostics. "
+            "fit time includes inner selection tokenization, fit, rank projections and "
+            "reconstruction diagnostics, excluding measured model forward time. "
             "Logp is conditional on the four label logits (natural logarithm)."
         ),
         "labels": episodes.LABELS,
         "templates": config.templates,
-        "sites": vocab.SITES,
+        "sites": config.sites,
+        "site_definitions": {
+            "final_token": (
+                "Sender hidden[:, -1] at the last token of the source-only rendered chat "
+                "prompt with add_generation_prompt=True (assistant generation prompt)."
+            ),
+            "name_last_token": (
+                "Sender hidden[batch.rows, batch.slots] at the last token of the source "
+                "name span, verified to be one leading-space token by locate()."
+            ),
+        },
         "sender_layers": config.sender_layers,
         "target_layers": config.target_layers,
         "reconstruction_ranks": config.ranks,
-        "game_ranks": GAME_RANKS,
+        "game_ranks": config.game_ranks,
+        "selection_modes": SELECTION_MODES,
+        "game_alpha_grid": GAME_ALPHAS,
         "alpha_grid": config.alphas,
         "game_templates_per_name": N_LABELS,
         "derangements": K,
@@ -1192,6 +1429,7 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
         check_graft_suite(receiver, names, result["checks"])
         step = "capture_pairs"
         x_cache, y_cache = capture_pairs(config, receiver, sender, names, result["checks"])
+        result["tokenization_audit"] = result["checks"].pop("tokenization_audit")
         result["shared_batched_forwards"] = count
         result["shared_forward_wall_time_seconds"] = forward_seconds
         result["shared_wall_time_seconds"] = time.perf_counter() - start
@@ -1217,7 +1455,7 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
                 }
                 result["in_progress"] = report
                 games, permutations = {}, {}
-                for regime in REGIMES:
+                for regime_index, regime in enumerate(REGIMES):
                     step = f"seed {seed} {regime} shared controls"
                     regime_report = {
                         "splits": [split_report(s, names) for s in splits[regime]],
@@ -1236,11 +1474,24 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
                         regime_report["checks"],
                     )
                     games[regime] = game
-                    # Preserve the original RNG order, including training shuffles
-                    # between the candidate draws of the two regimes.
-                    permutations[regime] = {
-                        key: training_derangements(splits[regime], rng) for key in x_cache
+                    result["native_accuracy_by_seed"].append({
+                        "seed": seed,
+                        "regime": regime,
+                        **regime_report["checks"]["native_accuracy"],
+                    })
+                    # Match the unfiltered capture order: ascending layers, name
+                    # site before final site. Smoke normally captures only layer
+                    # 23; its extra layers use a separate stream so filters do
+                    # not change the original smoke draws.
+                    extra_rng = np.random.default_rng([seed, 2, regime_index])
+                    all_permutations = {
+                        (site, layer): training_derangements(
+                            splits[regime], extra_rng if config.smoke and layer != 23 else rng
+                        )
+                        for layer in SENDER_LAYERS
+                        for site in ("name_last_token", "final_token")
                     }
+                    permutations[regime] = {key: all_permutations[key] for key in x_cache}
                     baseline = game.controls["no_message"]
                     common = {
                         key: summarize(logits, baseline, game.rows)
@@ -1252,7 +1503,7 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
                             "native": summarize(game.native[target], baseline, game.rows),
                             "mean_only": summarize(game.mean_only[target], baseline, game.rows),
                         }
-                        for target in config.target_layers
+                        for target in config.control_layers
                     }
                 report.update(
                     wall_time_seconds=time.perf_counter() - seed_start,
@@ -1267,22 +1518,29 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
                 splits, report, games, permutations = prepared.pop(seed)
                 result["in_progress"] = report
                 positive_controls = {}
-                for regime in REGIMES:
+                for regime_index, regime in enumerate(REGIMES):
                     step = f"seed {seed} {regime} cells"
                     regime_report = report["regimes"][regime]
                     game = games[regime]
                     write_shared_rows(
                         output, {"seed": seed, "regime": regime}, game, splits[regime]
                     )
-                    for (site, layer), x in x_cache.items():
-                        synchronize()
-                        fit_start = time.perf_counter()
-                        records, predictions, shuffled = fit_source(
-                            config, x, y_cache, splits[regime], len(names),
-                            permutations[regime][site, layer],
-                        )
-                        synchronize()
-                        report["fit_wall_time_seconds"] += time.perf_counter() - fit_start
+                    fit_start = time.perf_counter()
+                    inner_rng = np.random.default_rng([seed, 1, regime_index])
+                    inner_games = [
+                        prepare_inner_games(config, receiver, names, split, inner_rng)
+                        for split in splits[regime]
+                    ]
+                    report["fit_wall_time_seconds"] += time.perf_counter() - fit_start
+                    targets = {target: y_cache[target] for target in config.target_layers}
+                    test_idx = torch.tensor(
+                        [i // N_LABELS * len(config.templates) + row.template
+                         for i, row in enumerate(game.rows)],
+                        device=receiver.device,
+                    )
+                    for cell_index, ((site, layer), x) in enumerate(x_cache.items()):
+                        cell_count = count
+                        cells = {}
                         for target in config.target_layers:
                             context = {
                                 "seed": seed,
@@ -1291,39 +1549,82 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
                                 "sender_layer": layer,
                                 "target_layer": target,
                             }
-                            cell = {**context, "shared_controls_ref": str(target), "game": {}}
-                            if regime == "held_out_names":
-                                cell["held_out_name_folds"] = records[target]
-                            else:
-                                cell["seen_names_fit"] = {
-                                    key: value for key, value in records[target][0].items()
-                                    if key != "fold"
-                                }
+                            cell = {
+                                **context, "shared_controls_ref": str(target),
+                                "selection_modes": {},
+                            }
                             regime_report["cells"].append(cell)
-                            for rank in GAME_RANKS:
-                                cell["game"][str(rank)] = score_cell(
-                                    receiver,
-                                    game,
-                                    target,
-                                    predictions[(target, rank)],
-                                    shuffled[(target, rank)],
-                                    {**context, "rank": str(rank)},
-                                    output,
-                                )
-                                if (
-                                    regime == "seen_names"
-                                    and site == "name_last_token"
-                                    and target == "embed"
-                                    and rank == "full"
-                                ):
-                                    accuracy = cell["game"][str(rank)]["conditions"]["intact"][
-                                        "accuracy"
-                                    ]
-                                    positive_controls[str(layer)] = {
-                                        "seed": seed,
-                                        "accuracy": accuracy,
-                                        "holds": accuracy >= 0.9,
+                            cells[target] = cell
+                        for mode in SELECTION_MODES:
+                            synchronize()
+                            fit_start = time.perf_counter()
+                            fit_forward_start = forward_seconds
+                            records, predictions, shuffled = fit_source(
+                                config, x, targets, splits[regime], len(names),
+                                permutations[regime][site, layer],
+                                receiver=receiver,
+                                inner_games=inner_games if mode == "game" else None,
+                            )
+                            synchronize()
+                            report["fit_wall_time_seconds"] += (
+                                time.perf_counter() - fit_start
+                                - (forward_seconds - fit_forward_start)
+                            )
+                            for target, cell in cells.items():
+                                mode_report = {"game": {}}
+                                if regime == "held_out_names":
+                                    mode_report["held_out_name_folds"] = records[target]
+                                else:
+                                    mode_report["seen_names_fit"] = {
+                                        key: value for key, value in records[target][0].items()
+                                        if key != "fold"
                                     }
+                                cell["selection_modes"][mode] = mode_report
+                                if mode == "reconstruction":
+                                    for key in mode_report:
+                                        cell[key] = f"selection_modes.reconstruction.{key}"
+                                context = {
+                                    "seed": seed,
+                                    "regime": regime,
+                                    "site": site,
+                                    "sender_layer": layer,
+                                    "target_layer": target,
+                                    "selection_mode": mode,
+                                }
+                                for rank in config.game_ranks:
+                                    vectors = predictions[(target, rank)]
+                                    scored = score_cell(
+                                        receiver, game, target, vectors, shuffled[(target, rank)],
+                                        {**context, "rank": str(rank)}, output,
+                                    )
+                                    dtype = receiver.model.get_input_embeddings().weight.dtype
+                                    scored["norm_diagnostics"] = norm_diagnostics(
+                                        vectors.to(dtype), targets[target][test_idx].to(dtype)
+                                    )
+                                    mode_report["game"][str(rank)] = scored
+                                    if (
+                                        mode == "reconstruction"
+                                        and regime == "seen_names"
+                                        and site == "name_last_token"
+                                        and target == "embed"
+                                        and rank == "full"
+                                    ):
+                                        accuracy = scored["conditions"]["intact"]["accuracy"]
+                                        positive_controls[str(layer)] = {
+                                            "seed": seed,
+                                            "accuracy": accuracy,
+                                            "holds": accuracy >= 0.9,
+                                        }
+                        if seed == config.seeds[0] and cell_index == 0:
+                            expected = sum(
+                                planned_cell_forwards(config, len(names), splits[regime])
+                            )
+                            actual = count - cell_count
+                            if actual != expected:
+                                raise RuntimeError(
+                                    f"First cell forward count differs from plan in {regime}: "
+                                    f"{actual} != {expected}"
+                                )
                 elapsed = report["wall_time_seconds"] + time.perf_counter() - seed_start
                 forwards = report["batched_forwards"] + count - seed_count
                 forward_elapsed = (
@@ -1351,10 +1652,17 @@ def run_ridge_bridge(config: Config, receiver: HFBackend, sender: HFBackend) -> 
                 del result["in_progress"]
                 write_partial(config.out, result)
         result["rows_partial"] = False
-        result["x_positive_control"] = all(
-            len(values) == len(config.seeds) and all(value["holds"] for value in values)
-            for values in result["x_positive_control_by_sender_block"].values()
-        )
+        if (
+            "name_last_token" in config.sites
+            and "embed" in config.target_layers
+            and "full" in config.game_ranks
+        ):
+            result["x_positive_control"] = all(
+                len(values) == len(config.seeds) and all(value["holds"] for value in values)
+                for values in result["x_positive_control_by_sender_block"].values()
+            )
+        if count != plan["total"]:
+            raise RuntimeError(f"Total forward count differs from plan: {count}")
         result["batched_forwards"] = count
         result["wall_time_seconds"] = time.perf_counter() - start
         result["complete"] = True
@@ -1377,7 +1685,23 @@ def parse_args(argv: Sequence[str] | None = None) -> Config:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--rows-out")
+    for option, dest, choices in (
+        ("sender-layers", "sender_layer_filter", SENDER_LAYERS),
+        ("target-layers", "target_layer_filter", TARGET_LAYERS),
+        ("sites", "sites", vocab.SITES),
+        ("game-ranks", "game_ranks", GAME_RANKS),
+    ):
+        parser.add_argument(f"--{option}", dest=dest, nargs="+", help=f"Choices: {choices}")
     args = vars(parser.parse_args(argv))
+    for key in ("sender_layer_filter", "target_layer_filter", "sites", "game_ranks"):
+        values = args[key]
+        if values is None:
+            del args[key]
+        else:
+            args[key] = tuple(
+                int(value) if value.isdecimal() else value
+                for group in values for value in group.split(",")
+            )
     args["seeds"] = tuple(args["seeds"] or ((0,) if args["smoke"] else (0, 1, 2, 3, 4)))
     config = Config(**args)
     config.validate()

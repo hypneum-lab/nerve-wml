@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import inspect
 import json
 import re
 from dataclasses import replace
@@ -578,15 +579,49 @@ def test_game_mean_only_is_fold_fitted_bias(tmp_path, monkeypatch):
                     assert not torch.allclose(model.b, y[layer].double().mean(0))
 
 
-def test_smoke_end_to_end_and_controls(tmp_path: Path):
+def test_smoke_end_to_end_and_controls(tmp_path: Path, monkeypatch):
     c = config(tmp_path, rows=True)
     receiver, sender = ToyBackend(False), ToyBackend(True)
+    original_score_cell = ridge.score_cell
+    grafted = {}
+
+    def record_vectors(receiver, game, layer, vectors, shuffled, context, output):
+        native = receiver.model.get_input_embeddings()(
+            torch.tensor([receiver.tokenizer.vocab[" " + row.target] for row in game.rows])
+        )
+        dtype = native.dtype
+        # The toy block-0 state is identical to its native embedding.
+        norms = ridge.norm_diagnostics(vectors.to(dtype), native)
+        fold_norms = [
+            ridge.norm_diagnostics(vectors[mask].to(dtype), native[mask])
+            for fold in sorted(set(game.folds))
+            for mask in [torch.tensor(game.folds) == fold]
+        ]
+        key = tuple(
+            context[k] for k in ("regime", "site", "target_layer", "selection_mode", "rank")
+        )
+        grafted[key] = (norms, fold_norms)
+        return original_score_cell(receiver, game, layer, vectors, shuffled, context, output)
+
+    monkeypatch.setattr(ridge, "score_cell", record_vectors)
     result = ridge.run_ridge_bridge(c, receiver, sender)
     assert result["complete"] is True
     assert result["completed_seeds"] == [0]
-    assert result["batched_forwards"] == receiver.model.calls + sender.model.calls == 551
-    assert result["planned_batched_forwards"]["total"] == 551
+    assert result["batched_forwards"] == receiver.model.calls + sender.model.calls == 1255
+    assert result["planned_batched_forwards"]["total"] == 1255
     assert result["rows_partial"] is False
+    assert result["schema_version"] == 4
+    assert result["selection_modes"] == ridge.SELECTION_MODES
+    assert result["native_accuracy_by_seed"] == [
+        {"seed": 0, "regime": regime, "0": 1.0, "embed": 1.0}
+        for regime in ridge.REGIMES
+    ]
+    assert set(result["site_definitions"]) == set(vocab.SITES)
+    audit = result["tokenization_audit"]
+    assert len(audit) == 3
+    for row in audit:
+        assert row["sender_sites"]["name_last_token"]["decoded_token"] == " " + row["target"]
+        assert row["sender_sites"]["final_token"]["decoded_token"] == ":"
     assert result["x_positive_control"] is True
     assert result["x_positive_control_by_sender_block"] == {
         "23": [{"seed": 0, "accuracy": 1.0, "holds": True}]
@@ -597,14 +632,14 @@ def test_smoke_end_to_end_and_controls(tmp_path: Path):
     assert result["map_weight_parameters"]["includes_bias"] is False
     assert result["map_weight_parameters"]["includes_x_mean"] is False
     seed = result["per_seed"][0]
-    assert seed["batched_forwards"] == 520
+    assert seed["batched_forwards"] == 1224
     assert seed["fit_wall_time_seconds"] > 0
     assert seed["forward_wall_time_seconds"] > 0
     assert (
         seed["fit_wall_time_seconds"] + seed["forward_wall_time_seconds"]
         <= seed["wall_time_seconds"]
     )
-    assert seed["batched_forwards_per_second"] == 520 / seed["forward_wall_time_seconds"]
+    assert seed["batched_forwards_per_second"] == 1224 / seed["forward_wall_time_seconds"]
     assert set(seed["regimes"]) == set(ridge.REGIMES)
     for regime, report in seed["regimes"].items():
         assert len(report["cells"]) == 4
@@ -618,13 +653,45 @@ def test_smoke_end_to_end_and_controls(tmp_path: Path):
             assert set(shared) == {"native", "mean_only", "text", "no_message", "literal"}
             assert shared["native"]["accuracy"] == shared["text"]["accuracy"] == 1
             assert shared["mean_only"]["accuracy"] == shared["no_message"]["accuracy"] == 0.25
+            reconstruction = cell["selection_modes"]["reconstruction"]
             if regime == "held_out_names":
-                assert [fit["fold"] for fit in cell["held_out_name_folds"]] == list(range(4))
+                assert [fit["fold"] for fit in reconstruction["held_out_name_folds"]] == [
+                    0, 1, 2, 3,
+                ]
                 assert "seen_names_fit" not in cell
             else:
-                assert "fold" not in cell["seen_names_fit"]
+                assert "fold" not in reconstruction["seen_names_fit"]
                 assert "held_out_name_folds" not in cell
-            for rank, game in cell["game"].items():
+            assert set(cell["selection_modes"]) == set(ridge.SELECTION_MODES)
+            fit_key = "held_out_name_folds" if regime == "held_out_names" else "seen_names_fit"
+            assert cell[fit_key] == f"selection_modes.reconstruction.{fit_key}"
+            assert cell["game"] == "selection_modes.reconstruction.game"
+            for mode, selection in cell["selection_modes"].items():
+                fits = selection[fit_key] if regime == "held_out_names" else [selection[fit_key]]
+                grid = ridge.ALPHAS if mode == "reconstruction" else ridge.GAME_ALPHAS
+                for fit in fits:
+                    assert fit["alpha"] in grid
+                    assert fit["lambda_at_grid_edge"] == (fit["alpha"] in (grid[0], grid[-1]))
+                    assert set(fit["inner_criterion_by_alpha"]) == set(map(str, grid))
+                    assert fit["inner_best_second_gap"] >= 0
+                    assert set(fit["norm_diagnostics"]) == {"8", "full"}
+                    if mode == "game":
+                        assert fit["lambda_selection_criterion"] == "mean_logp_correct_intact"
+                        vals = fit["inner_criterion_by_alpha"]
+                        assert fit["alpha"] == min(grid, key=lambda a: (-vals[str(a)], a))
+                    for norms in fit["norm_diagnostics"].values():
+                        assert norms["mean_native_l2_norm"] == 2
+                        assert norms["predicted_native_norm_ratio"] == pytest.approx(
+                            norms["mean_predicted_l2_norm"] / 2
+                        )
+                for rank, game in selection["game"].items():
+                    key = (regime, cell["site"], cell["target_layer"], mode, rank)
+                    norms, fold_norms = grafted[key]
+                    assert game["norm_diagnostics"] == pytest.approx(norms)
+                    for fit, expected in zip(fits, fold_norms, strict=True):
+                        assert fit["norm_diagnostics"][rank] == pytest.approx(expected)
+                    assert game["conditions"]["intact"]["total"] == 256
+            for rank, game in reconstruction["game"].items():
                 assert set(game["conditions"]) == {
                     "intact",
                     "deranged",
@@ -682,6 +749,7 @@ def test_smoke_end_to_end_and_controls(tmp_path: Path):
     for r in data:
         if "site" in r:
             assert r["rank"] in ("8", "full")
+            assert r["selection_mode"] in ridge.SELECTION_MODES
             assert r["fold"] == folds_by_row[r["regime"], r["target"], r["template"]]
     assert len(
         {
@@ -701,11 +769,20 @@ def test_smoke_end_to_end_and_controls(tmp_path: Path):
         for r in data
         if r["condition"] == "deranged_in_candidates"
     )
-    assert ridge.planned_forwards(replace(c, smoke=False, seeds=(0, 1, 2, 3, 4)), 144) == {
+    default = replace(c, smoke=False, seeds=(0, 1, 2, 3, 4))
+    assert ridge.planned_forwards(default, 143) == {
         "shared_capture": 162,
         "shared_graft_checks": 7,
-        "per_seed": 8298,
-        "total": 41659,
+        "inner_game_per_seed": 23936,
+        "per_seed": 40298,
+        "total": 201659,
+    }
+    assert ridge.planned_forwards(default, 144) == {
+        "shared_capture": 162,
+        "shared_graft_checks": 7,
+        "inner_game_per_seed": 24320,
+        "per_seed": 40682,
+        "total": 203579,
     }
 
 
@@ -852,3 +929,377 @@ def test_fingerprint_mismatch_aborts_before_forward(tmp_path):
     result = json.loads(Path(c.out + ".partial").read_text())
     assert result["complete"] is False
     assert result["failure"]["step"] == "tokenizer"
+
+
+@pytest.mark.parametrize("regime", ridge.REGIMES)
+def test_inner_game_excludes_outer_rows_and_prompt_mutations(tmp_path, regime, monkeypatch):
+    c = config(tmp_path)
+    receiver, sender = ToyBackend(False), ToyBackend(True)
+    names = list(ridge.filter_names(receiver.tokenizer))[:24]
+    x_cache, targets = ridge.capture_pairs(c, receiver, sender, names, {})
+    x = x_cache["name_last_token", 23]
+    # Break the one-hot symmetry of the toy sender. Smooth logits also avoid
+    # the receiver's threshold and saturation hiding changes to predictions.
+    x = x + 0.01 * torch.randn(x.shape, generator=torch.Generator().manual_seed(0))
+
+    def smooth_score(receiver, carriers, vectors, layer):
+        v = vectors.double()
+        w = torch.linspace(-1, 1, v.shape[1], dtype=v.dtype, device=v.device)
+        base = torch.tanh(v @ w / 50)[:, None]
+        return torch.cat([base * k for k in (1.0, 0.3, -0.2, 0.5)], dim=1)
+
+    monkeypatch.setattr(ridge, "score_vectors", smooth_score)
+    split = ridge.make_splits(len(names), len(c.templates), np.random.default_rng(42))[regime][0]
+    rng = np.random.default_rng(4)
+    games = ridge.prepare_inner_games(c, receiver, names, split, rng)
+
+    # Check every actual prompt and every accessed vector row, independently of
+    # the implementation's partition helper.
+    for i, game in enumerate(games):
+        valid_names = (
+            split.inner_validation_names[i] if regime == "held_out_names" else split.train_names
+        )
+        valid_templates = (
+            split.train_templates if regime == "held_out_names"
+            else split.inner_validation_templates[i]
+        )
+        expected = {(names[n], t) for n in valid_names for t in valid_templates}
+        assert {(row.target, row.template) for row in game.rows} == expected
+        assert all(
+            row.correct_label == (names.index(row.target) + valid_templates.index(row.template)) % 4
+            for row in game.rows
+        )
+        assert all(set(row.candidates) <= {names[n] for n in valid_names} for row in game.rows)
+        assert game.valid.tolist() == [
+            names.index(row.target) * len(c.templates) + row.template for row in game.rows
+        ]
+        for group, carrier in zip(
+            ridge.batches(game.rows, c.batch_size), game.carriers, strict=True
+        ):
+            expected_batch = vocab.token_batch(
+                receiver, [ridge.locate(receiver, row, carrier=True) for row in group]
+            )
+            torch.testing.assert_close(carrier.ids, expected_batch.ids)
+        assert all(
+            n in split.train_names and t in split.train_templates
+            and (names[n], t) not in expected
+            for n, t in (divmod(index, len(c.templates)) for index in game.train.tolist())
+        )
+
+    before = ridge.select_game_lambda(receiver, x, targets, split, len(c.templates), games)
+    for selection in before.values():
+        values = list(selection["inner_criterion_by_alpha"].values())
+        assert max(values) - min(values) > 1e-8
+    # Mutate both axes separately, including held-out names on training templates
+    # and held-out templates on training names. Poison excluded names as strings
+    # too, so selecting one as a distractor would fail tokenization.
+    mutations = {}
+    for axis in ("names", "templates"):
+        if axis == "names" and regime == "seen_names":
+            continue
+        excluded = torch.tensor([
+            (n in split.test_names if axis == "names" else t in split.test_templates)
+            for n in range(len(names)) for t in range(len(c.templates))
+        ])
+        changed_x = x.clone()
+        changed_x[excluded] += 3.0
+        changed_y = {layer: v.clone() for layer, v in targets.items()}
+        for v in changed_y.values():
+            v[excluded] -= 5.0
+        changed_names = [
+            "OUTER_TEST_POISON" if axis == "names" and n in split.test_names else name
+            for n, name in enumerate(names)
+        ]
+        changed_games = ridge.prepare_inner_games(
+            c, receiver, changed_names, split, np.random.default_rng(4)
+        )
+        assert ridge.select_game_lambda(
+            receiver, changed_x, changed_y, split, len(c.templates), changed_games
+        ) == before
+        mutations[axis] = (changed_x, changed_y, changed_games)
+
+    # Mutation-test the actual spectral path, bypassing only the specified
+    # training statistic or validation access. Comparing the per-alpha logp
+    # (not just the selected alpha or scale) detects each leak independently.
+    source = inspect.getsource(inspect.unwrap(ridge.select_game_lambda))
+    leaks = (
+        ("xm, ym = a.mean(0), b.mean(0)", "xm, ym = x.double().mean(0), y.double().mean(0)"),
+        ("scale = lambda_scale(a)", "scale = lambda_scale(x)"),
+        (
+            "validation_x = x[valid].double() - xm",
+            "validation_x = x[pair_indices(valid_names, "
+            "split.test_templates[:len(valid_templates)], n_templates, x.device)].double() - xm",
+        ),
+    )
+    for original, replacement in leaks:
+        assert source.count(original) == 1
+        namespace = vars(ridge).copy()
+        exec(source.replace(original, replacement), namespace)
+        with monkeypatch.context() as patch:
+            patch.setattr(ridge, "select_game_lambda", namespace["select_game_lambda"])
+            leaked_before = ridge.select_game_lambda(
+                receiver, x, targets, split, len(c.templates), games
+            )
+            for axis, (changed_x, changed_y, changed_games) in mutations.items():
+                if axis == "names" and original.startswith("validation_x"):
+                    continue
+                leaked_after = ridge.select_game_lambda(
+                    receiver, changed_x, changed_y, split, len(c.templates), changed_games
+                )
+                for layer in targets:
+                    assert not np.allclose(
+                        list(leaked_before[layer]["inner_criterion_by_alpha"].values()),
+                        list(leaked_after[layer]["inner_criterion_by_alpha"].values()),
+                        rtol=0, atol=1e-8,
+                    ), (regime, axis, original, layer)
+
+    # Compare every alpha against the explicit ridge solver on the same game.
+    for layer, target in targets.items():
+        direct = {}
+        for alpha in ridge.GAME_ALPHAS:
+            logps = []
+            for game in games:
+                train_x = x[game.train]
+                model = ridge.ridge_fit(
+                    train_x, target[game.train], alpha * ridge.lambda_scale(train_x)
+                )
+                logits = ridge.score_vectors(
+                    receiver, game.carriers, model.predict(x[game.valid]).to(target.dtype), layer
+                )
+                logps.append(ridge.row_metrics(logits, game.rows)[2])
+            direct[str(alpha)] = float(torch.cat(logps).mean())
+        assert before[layer]["inner_criterion_by_alpha"] == pytest.approx(direct)
+
+    # Inject a leak into the validation indices and require the scoring path
+    # to reject it, even when the game prompts themselves are unchanged.
+    excluded_indices = [
+        split.train_names[0] * len(c.templates) + split.test_templates[0],
+    ]
+    if regime == "held_out_names":
+        excluded_indices.append(
+            split.test_names[0] * len(c.templates) + split.train_templates[0]
+        )
+    for axis in ("train", "valid"):
+        for excluded_index in excluded_indices:
+            leaked = getattr(games[0], axis).clone()
+            leaked[0] = excluded_index
+            with pytest.raises(RuntimeError, match="escaped validation product"):
+                ridge.select_game_lambda(
+                    receiver, x, targets, split, len(c.templates),
+                    [replace(games[0], **{axis: leaked}), *games[1:]],
+                )
+
+    original = ridge.make_episode
+
+    def leaked_episode(*args, **kwargs):
+        episode = original(*args, **kwargs)
+        return replace(episode, template=split.test_templates[0])
+
+    monkeypatch.setattr(ridge, "make_episode", leaked_episode)
+    with pytest.raises(RuntimeError, match="escaped validation product"):
+        ridge.prepare_inner_games(c, receiver, names, split, np.random.default_rng(4))
+    if regime == "held_out_names":
+        def leaked_candidate(*args, **kwargs):
+            episode = original(*args, **kwargs)
+            candidates = list(episode.candidates)
+            candidates[(episode.correct_label + 1) % 4] = names[split.test_names[0]]
+            return replace(episode, candidates=tuple(candidates))
+
+        monkeypatch.setattr(ridge, "make_episode", leaked_candidate)
+        with pytest.raises(RuntimeError, match="escaped validation product"):
+            ridge.prepare_inner_games(c, receiver, names, split, np.random.default_rng(4))
+
+
+def test_game_alpha_ties_choose_smaller(tmp_path, monkeypatch):
+    c = config(tmp_path)
+    receiver = ToyBackend(False)
+    names = list(ridge.filter_names(receiver.tokenizer))[:24]
+    splits = ridge.make_splits(len(names), len(c.templates), np.random.default_rng(1))
+    split = splits["seen_names"][0]
+    games = ridge.prepare_inner_games(c, receiver, names, split, np.random.default_rng(2))
+    x = torch.randn(len(names) * len(c.templates), 3)
+    monkeypatch.setattr(
+        ridge, "score_vectors",
+        lambda receiver, carriers, vectors, layer: torch.zeros(len(vectors), 4),
+    )
+    result = ridge.select_game_lambda(receiver, x, {0: x}, split, len(c.templates), games)[0]
+    assert result["alpha"] == min(ridge.GAME_ALPHAS)
+    assert result["inner_best_second_gap"] == 0
+    assert result["lambda_at_grid_edge"] is True
+
+
+@pytest.mark.parametrize("maximize, gap", [(False, 0.1), (True, 0.4)])
+def test_criterion_report_direction(maximize, gap):
+    report = ridge.criterion_report((0.1, 1.0, 10.0), (0.4, 0.5, 0.9), maximize=maximize)
+    assert report["inner_criterion_by_alpha"] == {"0.1": 0.4, "1.0": 0.5, "10.0": 0.9}
+    assert report["inner_best_second_gap"] == pytest.approx(gap)
+
+
+def test_game_alpha_known_bad_shrinkage(tmp_path, monkeypatch):
+    c = config(tmp_path)
+    receiver = ToyBackend(False)
+    names = list(ridge.filter_names(receiver.tokenizer))[:24]
+    indices = tuple(range(len(names)))
+    split = ridge.Split(indices, indices, (0, 1, 2, 3), (4, 5, 6, 7), (), ((0, 1), (2,), (3,)))
+    games = ridge.prepare_inner_games(c, receiver, names, split, np.random.default_rng(42))
+    # Each validation template has the opposite relationship from the
+    # corresponding training average. Shrinkage reduces reconstruction error
+    # but also removes the message magnitude that this planted game rewards.
+    signs = torch.tensor([(-1.0)**n for n in indices], dtype=torch.float64)
+    x = signs.repeat_interleave(8)[:, None]
+    y = x * torch.tensor([-1., -1., 1., 1., 1., 1., 1., 1.]).repeat(len(names))[:, None]
+    labels = {
+        id(game.carriers): torch.tensor([row.correct_label for row in game.rows])
+        for game in games
+    }
+
+    def magnitude_score(receiver, carriers, vectors, layer):
+        logits = torch.zeros(len(vectors), 4, dtype=vectors.dtype)
+        return logits.scatter(1, labels[id(carriers)][:, None], vectors.abs())
+
+    monkeypatch.setattr(ridge, "score_vectors", magnitude_score)
+    reconstruction = ridge.select_lambda(x, {0: y}, split, 8, ridge.ALPHAS)[0]
+    game = ridge.select_game_lambda(receiver, x, {0: y}, split, 8, games)[0]
+    expected_error = {
+        str(a): np.sqrt(((1 + 1 / (1 + a))**2 + 2 * (1 + 1 / (3 * (1 + a)))**2) / 3)
+        for a in ridge.ALPHAS
+    }
+    expected_logp = {
+        str(a): -0.5 * (np.log1p(3 * np.exp(-1 / (1 + a)))
+                        + np.log1p(3 * np.exp(-1 / (3 * (1 + a)))))
+        for a in ridge.GAME_ALPHAS
+    }
+    assert reconstruction["inner_criterion_by_alpha"] == pytest.approx(expected_error)
+    assert game["inner_criterion_by_alpha"] == pytest.approx(expected_logp)
+    assert reconstruction["alpha"] == 1000.0
+    assert game["alpha"] == 0.1 < reconstruction["alpha"]
+    assert reconstruction["inner_best_second_gap"] == pytest.approx(
+        expected_error["100.0"] - expected_error["1000.0"]
+    )
+    assert game["inner_best_second_gap"] == pytest.approx(
+        expected_logp["0.1"] - expected_logp["1.0"]
+    )
+
+
+def test_filters_preserve_game_and_shuffled_fit_rows(tmp_path, monkeypatch):
+    c = replace(
+        config(tmp_path, rows=True), smoke=False, target_layer_filter=("embed",),
+        game_ranks=("full",),
+    )
+    # Keep the canonical default sender-layer/site grid, using fewer names and
+    # templates to make three real toy-model runs inexpensive.
+    eligible = dict(list(ridge.filter_names(ToyTokenizer()).items())[:24])
+    monkeypatch.setattr(ridge, "filter_names", lambda tokenizer: eligible)
+    monkeypatch.setattr(ridge, "TEMPLATES", ridge.TEMPLATES[:8])
+    original = ridge.score_cell
+    shuffled_vectors = {}
+
+    def record_shuffled(receiver, game, layer, vectors, shuffled, context, output):
+        key = tuple(context.items())
+        shuffled_vectors[key] = shuffled.clone()
+        return original(receiver, game, layer, vectors, shuffled, context, output)
+
+    monkeypatch.setattr(ridge, "score_cell", record_shuffled)
+
+    def run(config):
+        shuffled_vectors.clear()
+        ridge.run_ridge_bridge(config, ToyBackend(False), ToyBackend(True))
+        with gzip.open(config.rows_out, "rt") as stream:
+            rows = [json.loads(line) for line in stream]
+        return rows[:-1], shuffled_vectors.copy()
+
+    default_rows, default_vectors = run(c)
+    for label, filters in (
+        ("site", {"sites": ("final_token",)}),
+        ("layer", {"sender_layer_filter": (21, 23)}),
+    ):
+        filtered = replace(
+            c, **filters, out=str(tmp_path / f"{label}.json"),
+            rows_out=str(tmp_path / f"{label}.jsonl.gz"),
+        )
+        rows, vectors = run(filtered)
+        assert rows == [
+            row for row in default_rows
+            if "site" not in row or (
+                row["site"] in filtered.sites and row["sender_layer"] in filtered.sender_layers
+            )
+        ]
+        assert vectors.keys() == {
+            key for key in default_vectors
+            if dict(key)["site"] in filtered.sites
+            and dict(key)["sender_layer"] in filtered.sender_layers
+        }
+        for key, value in vectors.items():
+            torch.testing.assert_close(value, default_vectors[key], rtol=0, atol=0)
+
+
+def test_first_cell_forward_mismatch_aborts_early(tmp_path, monkeypatch):
+    c = config(tmp_path)
+    original = ridge.score_cell
+    sites = []
+
+    def extra_forward(receiver, game, layer, vectors, shuffled, context, output):
+        sites.append(context["site"])
+        if len(sites) == 1:
+            ridge.score_vectors(receiver, game.carriers, vectors, layer)
+        return original(receiver, game, layer, vectors, shuffled, context, output)
+
+    monkeypatch.setattr(ridge, "score_cell", extra_forward)
+    with pytest.raises(RuntimeError, match="First cell forward count differs from plan"):
+        ridge.run_ridge_bridge(c, ToyBackend(False), ToyBackend(True))
+    assert set(sites) == {"name_last_token"}
+    partial = json.loads(Path(c.out + ".partial").read_text())
+    assert partial["completed_seeds"] == []
+
+
+def test_cli_filters_and_filtered_forward_count(tmp_path):
+    c = config(tmp_path)
+    args = [
+        "--receiver", c.receiver, "--sender", c.sender,
+        "--receiver-rev", c.receiver_rev, "--sender-rev", c.sender_rev, "--out", c.out,
+        "--smoke", "--device", "cpu",
+        "--sender-layers", "11,21", "23", "--target-layers", "embed",
+        "--sites", "name_last_token", "--game-ranks", "full",
+    ]
+    filtered = ridge.parse_args(args)
+    assert filtered.sender_layers == (11, 21, 23)
+    assert filtered.target_layers == ("embed",)
+    assert filtered.sites == ("name_last_token",)
+    assert filtered.game_ranks == ("full",)
+    assert filtered.control_layers == (0, "embed")
+    finished_subset = replace(
+        c, smoke=False, seeds=(0, 1, 2, 3, 4), sender_layer_filter=(11, 21, 23),
+        target_layer_filter=(0, "embed"),
+    )
+    assert ridge.planned_forwards(finished_subset, 143)["total"] == 76099
+    for option, value in (
+        ("--sender-layers", "99"), ("--target-layers", "bad"),
+        ("--sites", "bad"), ("--game-ranks", "16"),
+    ):
+        with pytest.raises(ValueError):
+            ridge.parse_args(args + [option, value])
+    receiver, sender = ToyBackend(False), ToyBackend(True)
+    result = ridge.run_ridge_bridge(filtered, receiver, sender)
+    assert result["batched_forwards"] == receiver.model.calls + sender.model.calls
+    assert result["batched_forwards"] == ridge.planned_forwards(filtered, ridge.MIN_NAMES)["total"]
+    for report in result["per_seed"][0]["regimes"].values():
+        assert report["checks"]["native_accuracy"]["0"] == 1
+        assert len(report["cells"]) == 3
+        for cell in report["cells"]:
+            assert cell["site"] == "name_last_token"
+            assert cell["target_layer"] == "embed"
+            assert set(cell["selection_modes"]["reconstruction"]["game"]) == {"full"}
+
+
+def test_norm_diagnostics_known_vectors():
+    prediction = torch.tensor([[3., 0.], [0., 4.]])
+    native = torch.tensor([[1., 0.], [0., -2.]])
+    assert ridge.norm_diagnostics(prediction, native) == pytest.approx({
+        "mean_predicted_l2_norm": 3.5,
+        "mean_native_l2_norm": 1.5,
+        "predicted_native_norm_ratio": 3.5 / 1.5,
+        "mean_predicted_native_cosine": 0,
+    })
+    assert ridge.norm_diagnostics(prediction, torch.zeros_like(native))[
+        "predicted_native_norm_ratio"
+    ] is None
