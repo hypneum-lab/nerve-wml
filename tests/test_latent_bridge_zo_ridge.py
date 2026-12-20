@@ -20,6 +20,8 @@ from experiments.latent_bridge_zo import vocab_bridge as vocab
 from experiments.latent_bridge_zo.episodes import LABELS
 from experiments.latent_bridge_zo.graft import PreparedBatch
 
+EXTENDED_GAME_ALPHAS = (0.001, 0.01, 0.1, 1.0, 10.0, 100.0)
+
 
 @pytest.fixture(autouse=True)
 def single_thread():
@@ -612,6 +614,7 @@ def test_smoke_end_to_end_and_controls(tmp_path: Path, monkeypatch):
     assert result["rows_partial"] is False
     assert result["schema_version"] == 4
     assert result["selection_modes"] == ridge.SELECTION_MODES
+    assert result["game_alpha_grid"] == result["config"]["game_alphas"] == ridge.GAME_ALPHAS
     assert result["native_accuracy_by_seed"] == [
         {"seed": 0, "regime": regime, "0": 1.0, "embed": 1.0}
         for regime in ridge.REGIMES
@@ -784,6 +787,68 @@ def test_smoke_end_to_end_and_controls(tmp_path: Path, monkeypatch):
         "per_seed": 40682,
         "total": 203579,
     }
+
+
+def test_extended_game_grid_forward_counts_and_rng(tmp_path, monkeypatch):
+    c = config(tmp_path)
+    draws = []
+    prepare = ridge.prepare_game
+    derange = ridge.training_derangements
+    inner = ridge.prepare_inner_games
+
+    def record_game(*args):
+        game = prepare(*args)
+        draws.append((args[4], game.rows, game.folds, game.donors, game.candidate_donors))
+        return game
+
+    def record_derangements(*args):
+        permutations = derange(*args)
+        draws.append(permutations)
+        return permutations
+
+    def record_inner(*args):
+        games = inner(*args)
+        draws.append([(g.train.tolist(), g.valid.tolist(), g.rows) for g in games])
+        return games
+
+    monkeypatch.setattr(ridge, "prepare_game", record_game)
+    monkeypatch.setattr(ridge, "training_derangements", record_derangements)
+    monkeypatch.setattr(ridge, "prepare_inner_games", record_inner)
+
+    def run(c):
+        draws.clear()
+        receiver, sender = ToyBackend(False), ToyBackend(True)
+        result = ridge.run_ridge_bridge(c, receiver, sender)
+        assert result["complete"]
+        assert result["batched_forwards"] == receiver.model.calls + sender.model.calls
+        assert result["batched_forwards"] == result["planned_batched_forwards"]["total"]
+        assert result["game_alpha_grid"] == result["config"]["game_alphas"] == c.game_alphas
+        return result, draws.copy()
+
+    default, original_draws = run(c)
+    extended, extended_draws = run(replace(
+        c, out=str(tmp_path / "extended.json"), game_alphas=EXTENDED_GAME_ALPHAS,
+    ))
+    assert extended_draws == original_draws
+    old_plan = default["planned_batched_forwards"]
+    new_plan = extended["planned_batched_forwards"]
+    # 12 held-name and 4 seen-name batches, for two sites and two targets per alpha.
+    extra = 2 * (12 + 4) * 2 * 2
+    assert old_plan["inner_game_per_seed"] == 256
+    assert new_plan == {
+        **old_plan,
+        "inner_game_per_seed": old_plan["inner_game_per_seed"] + extra,
+        "per_seed": old_plan["per_seed"] + extra,
+        "total": 1255 + extra,
+    }
+    for regime, report in extended["per_seed"][0]["regimes"].items():
+        for cell in report["cells"]:
+            game = cell["selection_modes"]["game"]
+            fits = (game["held_out_name_folds"] if regime == "held_out_names"
+                    else [game["seen_names_fit"]])
+            for fit in fits:
+                assert set(fit["inner_criterion_by_alpha"]) == set(map(str, EXTENDED_GAME_ALPHAS))
+                assert fit["lambda_at_grid_edge"] == (fit["alpha"] in (0.001, 100.0))
 
 
 def test_text_accuracy_blocks_before_native(tmp_path):
@@ -1110,7 +1175,8 @@ def test_inner_game_excludes_outer_rows_and_prompt_mutations(tmp_path, regime, m
             ridge.prepare_inner_games(c, receiver, names, split, np.random.default_rng(4))
 
 
-def test_game_alpha_ties_choose_smaller(tmp_path, monkeypatch):
+@pytest.mark.parametrize("grid", [ridge.GAME_ALPHAS, EXTENDED_GAME_ALPHAS, (0.01,)])
+def test_game_alpha_ties_choose_smaller(tmp_path, monkeypatch, grid):
     c = config(tmp_path)
     receiver = ToyBackend(False)
     names = list(ridge.filter_names(receiver.tokenizer))[:24]
@@ -1122,10 +1188,33 @@ def test_game_alpha_ties_choose_smaller(tmp_path, monkeypatch):
         ridge, "score_vectors",
         lambda receiver, carriers, vectors, layer: torch.zeros(len(vectors), 4),
     )
-    result = ridge.select_game_lambda(receiver, x, {0: x}, split, len(c.templates), games)[0]
-    assert result["alpha"] == min(ridge.GAME_ALPHAS)
-    assert result["inner_best_second_gap"] == 0
+    result = ridge.select_game_lambda(receiver, x, {0: x}, split, len(c.templates), games, grid)[0]
+    assert result["alpha"] == min(grid)
+    assert result["inner_best_second_gap"] == (0 if len(grid) > 1 else None)
     assert result["lambda_at_grid_edge"] is True
+
+
+def test_extended_grid_old_minimum_is_interior(tmp_path, monkeypatch):
+    c = config(tmp_path)
+    receiver = ToyBackend(False)
+    names = list(ridge.filter_names(receiver.tokenizer))[:24]
+    splits = ridge.make_splits(len(names), len(c.templates), np.random.default_rng(1))
+    split = splits["seen_names"][0]
+    games = ridge.prepare_inner_games(c, receiver, names, split, np.random.default_rng(2))
+    x = torch.tensor([(-1.0)**n for n in range(len(names))], dtype=torch.float64)
+    x = x.repeat_interleave(len(c.templates))[:, None]
+    labels = {id(g.carriers): torch.tensor([row.correct_label for row in g.rows]) for g in games}
+
+    def peaked_score(receiver, carriers, vectors, layer):
+        logits = torch.zeros(len(vectors), 4, dtype=vectors.dtype)
+        return logits.scatter(1, labels[id(carriers)][:, None], -(vectors.abs() - 1 / 1.1).square())
+
+    monkeypatch.setattr(ridge, "score_vectors", peaked_score)
+    result = ridge.select_game_lambda(
+        receiver, x, {0: x}, split, len(c.templates), games, EXTENDED_GAME_ALPHAS
+    )[0]
+    assert result["alpha"] == 0.1
+    assert result["lambda_at_grid_edge"] is False
 
 
 @pytest.mark.parametrize("maximize, gap", [(False, 0.1), (True, 0.4)])
@@ -1272,6 +1361,21 @@ def test_cli_filters_and_filtered_forward_count(tmp_path):
         target_layer_filter=(0, "embed"),
     )
     assert ridge.planned_forwards(finished_subset, 143)["total"] == 76099
+    bigger_grid = replace(finished_subset, game_alphas=EXTENDED_GAME_ALPHAS)
+    assert ridge.planned_forwards(bigger_grid, 143)["inner_game_per_seed"] == 13464
+    assert ridge.planned_forwards(bigger_grid, 143)["total"] == 98539
+    assert filtered.game_alphas == ridge.GAME_ALPHAS
+    assert ridge.parse_args(args + ["--game-alphas", "1", "0.01", "0.1"]).game_alphas == (
+        0.01, 0.1, 1.0,
+    )
+    for grid, error in (
+        (["0"], "positive"), (["-1"], "positive"), (["nan"], "finite"),
+        (["inf"], "finite"), (["0.1", "0.10"], "Duplicate"),
+    ):
+        with pytest.raises(ValueError, match=error):
+            ridge.parse_args(args + ["--game-alphas", *grid])
+    with pytest.raises(SystemExit):
+        ridge.parse_args(args + ["--game-alphas"])
     for option, value in (
         ("--sender-layers", "99"), ("--target-layers", "bad"),
         ("--sites", "bad"), ("--game-ranks", "16"),

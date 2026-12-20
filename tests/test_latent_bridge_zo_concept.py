@@ -268,13 +268,37 @@ def test_inventory_and_associate_mutations():
 
 
 @pytest.mark.parametrize("task", ["described", "category"])
-def test_complete(tmp_path, task):
+def test_complete(tmp_path, task, monkeypatch):
     c, ds, r, s = fixture(tmp_path, task)
+    draws = []
+    prepare = cb.prepare
+    inner = cb.inner_games
+    game_rows = cb.game_rows
+
+    def record_rows(*args):
+        rows = game_rows(*args)
+        draws.append(rows.copy())
+        return rows
+
+    def record_game(*args):
+        game = prepare(*args)
+        draws.append((args[4], game.rows, game.donors, game.shuffle))
+        return game
+
+    def record_inner(*args):
+        games = inner(*args)
+        draws.append([(g.train.tolist(), g.valid.tolist(), g.rows) for g in games])
+        return games
+
+    monkeypatch.setattr(cb, "game_rows", record_rows)
+    monkeypatch.setattr(cb, "prepare", record_game)
+    monkeypatch.setattr(cb, "inner_games", record_inner)
     result = cb.run_concept_bridge(c, r, s, ds)
     assert result["complete"] and json.loads(Path(c.out).read_text())["complete"]
     assert result["batched_forwards"] == result["planned_batched_forwards"]["total"]
     assert result["batched_forwards"] == r.model.calls + s.model.calls
     assert result["batched_forwards"] == (644 if ds.described else 424)
+    assert result["game_alpha_grid"] == result["config"]["game_alphas"] == cb.ridge.GAME_ALPHAS
     samples = result["checks"]["site_tokens"]
     assert len({r["item"] for r in samples}) == 5
     assert {r["template"] // ds.variants for r in samples} == {0, 1, 2}
@@ -340,6 +364,39 @@ def test_complete(tmp_path, task):
                 )
     with pytest.raises(FileExistsError):
         cb.run_concept_bridge(c, r, s, ds)
+
+    original_draws = draws.copy()
+    draws.clear()
+    extended_path = tmp_path / "extended"
+    extended_path.mkdir()
+    extended, extended_ds, r, s = fixture(extended_path, task)
+    extended = replace(extended, game_alphas=toy.EXTENDED_GAME_ALPHAS)
+    expanded = cb.run_concept_bridge(extended, r, s, extended_ds)
+    assert expanded["complete"]
+    assert draws == original_draws
+    assert expanded["game_alpha_grid"] == expanded["config"]["game_alphas"] == extended.game_alphas
+    # Three inner batches per fold; T1 has 1 seen, 4 x 4 held and 2 x 4 paraphrase cells.
+    # T2 has 2 seen and 4 x 2 held cells, each with a separate identity selection.
+    extra = 2 * (3 * (1 + 4 * 4 + 2 * 4) if ds.described else 3 * (2 + 4 * 2) * 2)
+    assert expanded["batched_forwards"] == r.model.calls + s.model.calls
+    assert expanded["batched_forwards"] == expanded["planned_batched_forwards"]["total"]
+    assert expanded["batched_forwards"] == result["batched_forwards"] + extra
+    old_plan = result["planned_batched_forwards"]
+    new_plan = expanded["planned_batched_forwards"]
+    assert new_plan["prescreen"] == old_plan["prescreen"]
+    assert new_plan["capture"] == old_plan["capture"]
+    assert new_plan["seeds"]["0"]["total"] == old_plan["seeds"]["0"]["total"] + extra
+    for section in expanded["per_seed"][0]["regimes"].values():
+        for cell in section["cells"]:
+            for fit in cell["fits"]:
+                for key in ("game",) if ds.described else ("game", "identity_game"):
+                    criterion = fit[key]
+                    assert set(criterion["inner_criterion_by_alpha"]) == set(
+                        map(str, extended.game_alphas)
+                    )
+                    assert criterion["lambda_at_grid_edge"] == (
+                        criterion["alpha"] in (0.001, 100.0)
+                    )
 
 
 def test_receiver_only_screen(tmp_path):
@@ -616,6 +673,7 @@ def test_site_audit_split_word_trailing_filler_and_five_types(tmp_path, monkeypa
 
 def test_identity_bridge_applies_its_own_game_penalty(tmp_path, monkeypatch):
     c, ds, r, _ = fixture(tmp_path, "category")
+    c = replace(c, game_alphas=toy.EXTENDED_GAME_ALPHAS)
     split = cb.splits(ds, 0)["held_out_exemplars"][0]
     rng = np.random.default_rng(42)
     inner = cb.inner_games(c, ds, split, r, rng)
@@ -627,8 +685,9 @@ def test_identity_bridge_applies_its_own_game_penalty(tmp_path, monkeypatch):
     fitted = []
     fit = cb.ridge.ridge_fit
 
-    def select(backend, states, targets, outer, width, games):
+    def select(backend, states, targets, outer, width, games, game_alphas):
         assert outer is split and games is inner
+        assert game_alphas == c.game_alphas
         assert targets["embed"] is (identity if fitted else y)
         return {"embed": {"lambda": 37.0 if fitted else 2.0}}
 
@@ -671,15 +730,15 @@ class PlanningTokenizer:
 
 
 @pytest.mark.parametrize(
-    ("task", "smoke", "n", "per_seed", "total"),
+    ("task", "smoke", "n", "per_seed", "total", "extended_total"),
     [
-        ("described", False, 200, [10398, 10399, 10399, 10399, 10398], 52243),
-        ("described", True, 80, [1416], 1486),
-        ("category", False, 144, [5136] * 5, 25788),
-        ("category", True, 32, [408], 424),
+        ("described", False, 200, [10398, 10399, 10399, 10399, 10398], 52243, 69073),
+        ("described", True, 80, [1416], 1486, 1804),
+        ("category", False, 144, [5136] * 5, 25788, 35268),
+        ("category", True, 32, [408], 424, 544),
     ],
 )
-def test_reference_forward_budgets(task, smoke, n, per_seed, total):
+def test_reference_forward_budgets(task, smoke, n, per_seed, total, extended_total):
     args = [
         "--task",
         task,
@@ -697,6 +756,18 @@ def test_reference_forward_budgets(task, smoke, n, per_seed, total):
         "1" * 40,
     ]
     c = cb.parse_args(args + (["--smoke"] if smoke else []))
+    assert c.game_alphas == cb.ridge.GAME_ALPHAS
+    assert cb.parse_args(args + ["--game-alphas", "10", "0.01", "1"]).game_alphas == (
+        0.01, 1.0, 10.0,
+    )
+    for grid, error in (
+        (["0"], "positive"), (["-1"], "positive"), (["nan"], "finite"),
+        (["inf"], "finite"), (["1", "1.0"], "Duplicate"),
+    ):
+        with pytest.raises(ValueError, match=error):
+            cb.parse_args(args + ["--game-alphas", *grid])
+    with pytest.raises(SystemExit):
+        cb.parse_args(args + ["--game-alphas"])
     backend = SimpleNamespace(tokenizer=PlanningTokenizer())
     ds = cb.token_filter(c, cb.dataset(c), backend, backend, {})
     assert len(ds.items) == n
@@ -712,3 +783,26 @@ def test_reference_forward_budgets(task, smoke, n, per_seed, total):
         assert added == (120 if smoke else 9480)
     elif smoke:
         assert len({item.kind for item in ds.items}) == 2
+    extended = replace(c, game_alphas=toy.EXTENDED_GAME_ALPHAS)
+    expanded = cb.planned_forwards(extended, ds, cb.keyword_list(ds, backend.tokenizer), n)
+    assert expanded["total"] == extended_total
+    assert expanded["prescreen"] == plan["prescreen"]
+    assert expanded["capture"] == plan["capture"]
+    for seed in c.seeds:
+        extra = 0
+        for regime, folds in cb.splits(ds, seed).items():
+            old_folds = plan["seeds"][str(seed)]["folds"][regime]
+            new_folds = expanded["seeds"][str(seed)]["folds"][regime]
+            for split, old, new in zip(folds, old_folds, new_folds, strict=True):
+                inner = sum(
+                    (len(names) * len(templates) + c.batch_size - 1) // c.batch_size
+                    for _, _, names, templates in cb.ridge.inner_partitions(split)
+                )
+                identity_extra = 0 if ds.described else 2 * inner
+                assert new == {
+                    **old,
+                    "cell": old["cell"] + 2 * inner + identity_extra,
+                    "identity_selection": old["identity_selection"] + identity_extra,
+                }
+                extra += len(cb.cells(c, ds, regime)) * (2 * inner + identity_extra)
+        assert expanded["seeds"][str(seed)]["total"] == plan["seeds"][str(seed)]["total"] + extra
