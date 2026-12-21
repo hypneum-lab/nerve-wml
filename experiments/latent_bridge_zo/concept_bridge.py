@@ -10,7 +10,7 @@ import os
 import re
 from collections import Counter, defaultdict
 from contextlib import ExitStack
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -24,6 +24,8 @@ from . import vocab_bridge as vocab
 from .hf_backend import HFBackend
 
 PRESCREEN_FRAMES = (0, 1, 2, 3)
+LEXICAL_REGIMES = ("lexical_clean", "lexical_matched")
+KEYWORD_REGIMES = ("held_out_concepts", "lexical_clean")
 
 GUIDE = {
     "described": [
@@ -72,6 +74,16 @@ NOTES = (
     "Lens ranks use the best complete single-token target spelling (case variants with or "
     "without a leading space). Ties receive best rank."
 )
+HELD_OUT_CATEGORY_GUIDE = (
+    "Compare intact with span_oracle, mean_only, no_message, identity_bridge and literal_exemplar. "
+    "span_oracle near no_message: the map class cannot express an unseen category and a null says "
+    "nothing about the sender. span_oracle high, intact low: the failure lies in the sender state "
+    "or the linear read-out. Deranged donors are always among the candidates and are expected "
+    "below 0.25 under transmission."
+    " Read span_oracle together with span_rank: when the rank is a large share of the target "
+    "width, a high span_oracle does not show that a ridge map can express the unseen category; "
+    "the embed target has rank at most the number of training categories minus one."
+)
 
 
 @dataclass(frozen=True)
@@ -91,6 +103,10 @@ class Config:
     target_layers: tuple = (0, "embed")
     prescreen: float = 0.75
     game_alphas: tuple[float, ...] = ridge.GAME_ALPHAS
+    category_holdout: bool = False
+    lexical_folds: int = 0
+    keyword_baseline: bool = False
+    lexical_seed_count: int | None = None
 
     def validate(self):
         ridge.validate_game_alphas(self.game_alphas)
@@ -98,6 +114,16 @@ class Config:
             raise ValueError("Invalid task, batch size or threshold")
         if not self.seeds or min(self.seeds) < 0 or len(set(self.seeds)) != len(self.seeds):
             raise ValueError("Expected distinct nonnegative seeds")
+        if self.lexical_folds < 0:
+            raise ValueError("Expected nonnegative lexical folds")
+        if self.lexical_seed_count is not None and self.lexical_seed_count <= 0:
+            raise ValueError("Expected positive lexical seed count")
+        if self.category_holdout and self.task != "category":
+            raise ValueError("Category holdout requires the category task")
+        if (
+            self.lexical_folds or self.keyword_baseline or self.lexical_seed_count is not None
+        ) and self.task != "described":
+            raise ValueError("Lexical options require the described task")
         for layers, allowed in (
             (self.sender_layers, (11, 17, 21)),
             (self.target_layers, (0, "embed")),
@@ -252,6 +278,8 @@ def spellings(tok, word):
 def minima(c, ds):
     if ds.described:
         return (32, 16) if c.smoke else (96, 16)
+    if c.category_holdout:
+        return (12, 4) if c.smoke else (12, 10)
     return (4, 8) if c.smoke else (10, 10)
 
 
@@ -300,9 +328,10 @@ def token_filter(c, ds, receiver, sender, audit):
         selected = [i for k in kinds for i in groups[k]]
     else:
         _, m = minima(c, ds)
-        width = 8 if c.smoke else 12
+        width = m if c.smoke else 12
         eligible_kinds = [k for k in kinds if len(groups[k]) >= m]
-        kinds = sorted(eligible_kinds, key=lambda k: len(groups[k]) < width)[: 4 if c.smoke else 12]
+        limit = 4 if c.smoke and not c.category_holdout else 12
+        kinds = sorted(eligible_kinds, key=lambda k: len(groups[k]) < width)[:limit]
         selected = [i for k in kinds for i in groups[k][:width]]
     ds = replace(ds, items=tuple(selected))
     audit["before_screen"] = len(selected)
@@ -330,12 +359,12 @@ class Row(episodes.Episode):
         )
 
 
-def game_rows(ds, names, templates, rng, offset=0):
+def game_rows(ds, names, templates, rng, offset=0, pool=None):
     rows = []
     for n in names:
-        pool = ds.distractors(n, names)
+        options = ds.distractors(n, names if pool is None else pool)
         for j, t in enumerate(templates):
-            opts = rng.choice(pool, 3, replace=False).tolist()
+            opts = rng.choice(options, 3, replace=False).tolist()
             opts.insert((n + j + offset) % 4, ds.items[n].target)
             source = ds.frames[t // ds.variants].format(slot=ds.source(n, t))
             rows.append(Row(ds.items[n].target, tuple(opts), t, n, not ds.described, source))
@@ -413,7 +442,79 @@ def stratify(ds, pool, rng, count):
     return tuple(tuple(f) for f in folds)
 
 
-def splits(ds, seed):
+def category_splits(ds, seed, a, b):
+    kinds = list(dict.fromkeys(i.kind for i in ds.items))
+    if len(kinds) != 12:
+        raise ValueError("Held-out categories require 12 eligible categories")
+    rng = np.random.default_rng([seed, 4021])
+    groups = [
+        tuple(n for n, item in enumerate(ds.items) if item.kind in group)
+        for group in np.array_split(rng.permutation(kinds), 3)
+    ]
+    return [
+        ridge.Split(
+            tuple(n for n in range(len(ds.items)) if n not in group),
+            group, a, b, tuple(other for other in groups if other != group),
+        )
+        for group in groups
+    ]
+
+
+def lexical_groups(ds):
+    rng = np.random.default_rng(5077)
+    by_type = defaultdict(list)
+    for n, item in enumerate(ds.items):
+        by_type[item.kind].append(n)
+    groups = []
+    for names in by_type.values():
+        order = rng.permutation(names).tolist()
+        groups.extend(tuple(order[i : i + 4]) for i in range(0, len(order) - 3, 4))
+    return [groups[i] for i in rng.permutation(len(groups))]
+
+
+def lexical_group_indices(c, seed, total):
+    count = c.lexical_seed_count
+    start = c.seeds.index(seed) if count is None else seed % count
+    return list(range(start, total, len(c.seeds) if count is None else count))[:c.lexical_folds]
+
+
+def lexical_splits(c, ds, seed, a, b):
+    all_groups = lexical_groups(ds)
+    groups = [all_groups[i] for i in lexical_group_indices(c, seed, len(all_groups))]
+    clean, matched = [], []
+    indices = [
+        data.word_index(w for src in item.sources for w in data.content(src))
+        for item in ds.items
+    ]
+    for fi, group in enumerate(groups):
+        test_sources = [src for n in group for src in ds.items[n].sources]
+        test_index = data.word_index(w for src in test_sources for w in data.content(src))
+        pool = [n for n in range(len(ds.items)) if n not in group]
+        train = tuple(
+            n for n in pool
+            if not any(data.content_overlap(src, test_index) for src in ds.items[n].sources)
+            and not any(data.content_overlap(src, indices[n]) for src in test_sources)
+        )
+        minimum = 8 if c.smoke else 40
+        if len(train) < minimum:
+            raise ValueError(
+                f"Lexical fold {fi} leaves {len(train)} training items; need {minimum}"
+            )
+        rng = np.random.default_rng([5077, seed, fi])
+        counts = Counter(ds.items[n].kind for n in train)
+        sampled = tuple(sorted(
+            n for kind, count in counts.items()
+            for n in rng.choice(
+                [n for n in pool if ds.items[n].kind == kind], count, replace=False
+            ).tolist()
+        ))
+        for folds, names in ((clean, train), (matched, sampled)):
+            inner = stratify(ds, names, np.random.default_rng([seed, 5077, fi, 1]), 3)
+            folds.append(ridge.Split(names, group, a, b, inner))
+    return dict(zip(LEXICAL_REGIMES, (clean, matched), strict=True)) if groups else {}
+
+
+def splits(ds, seed, c=None):
     rng = np.random.default_rng(seed)
     names = tuple(range(len(ds.items)))
     frames = rng.permutation(len(ds.frames)).tolist()
@@ -435,17 +536,23 @@ def splits(ds, seed):
         return ridge.Split(names, names, a, b, (), ridge.name_folds(a, rng, 3))
 
     if not ds.described:
-        return {"seen_exemplars": [seen(a, b)], "held_out_exemplars": held}
-    return {
+        stages = {"seen_exemplars": [seen(a, b)], "held_out_exemplars": held}
+        if c is not None and c.category_holdout:
+            stages["held_out_categories"] = category_splits(ds, seed, a, b)
+        return stages
+    stages = {
         "seen_descriptions": [seen(a, b)],
         "held_out_concepts": held,
         "paraphrase": [
             seen(axis(train, v), axis(test[2 * v : 2 * v + 2], 1 - v)) for v in range(2)
         ],
     }
+    if c is not None and c.lexical_folds:
+        stages.update(lexical_splits(c, ds, seed, a, b))
+    return stages
 
 
-def capture_states(c, ds, receiver, sender, audit):
+def capture_states(c, ds, receiver, sender, audit, inventory=None):
     rows = game_rows(ds, range(len(ds.items)), range(ds.width), np.random.default_rng(712))
     xs, ys, identities, ranks = (defaultdict(list) for _ in range(4))
     audit["site_tokens"] = []
@@ -566,8 +673,24 @@ def capture_states(c, ds, receiver, sender, audit):
         if not ds.described:
             for k, v in receiver_states(batch, [ds.items[r.item].key for r in batch]).items():
                 identities[k].append(v)
-    return tuple({k: torch.cat(v) for k, v in cache.items()} for cache in (xs, ys, identities)) + (
+    x_kw = defaultdict(list)
+    if c.keyword_baseline and ds.described:
+        if inventory is None:
+            inventory = keyword_list(ds, receiver.tokenizer)
+        for batch in ridge.batches(rows, c.batch_size):
+            prompts = [
+                prompt(ds, sender, r, inventory[ds.source(r.item, r.template)][1], False, False)
+                for r in batch
+            ]
+            for (site, layer), values in ridge.capture(
+                sender, vocab.token_batch(sender, prompts), layers, both=True
+            ).items():
+                key = (next(iter(ds.sites)) if site == "name_last_token" else site, layer)
+                x_kw[key].append(values)
+    return (
+        *({k: torch.cat(v) for k, v in cache.items()} for cache in (xs, ys, identities)),
         ranks,
+        {k: torch.cat(v) for k, v in x_kw.items()},
     )
 
 
@@ -601,10 +724,12 @@ def planned_forwards(c, ds, keyword_map, before_screen):
 
     screen = batches(len(PRESCREEN_FRAMES) * ds.variants * before_screen) if ds.described else 0
     capture = (3 if ds.described else 4) * batches(len(ds.items) * ds.width)
+    if c.keyword_baseline and ds.described:
+        capture += batches(len(ds.items) * ds.width)
     plan = {"prescreen": screen, "capture": capture, "seeds": {}, "total": screen + capture}
     for seed in c.seeds:
         stages = {}
-        for regime, folds in splits(ds, seed).items():
+        for regime, folds in splits(ds, seed, c).items():
             parts = []
             for split in folds:
                 b = batches(len(split.test_names) * len(split.test_templates))
@@ -614,6 +739,8 @@ def planned_forwards(c, ds, keyword_map, before_screen):
                 control_layers = set((0, *c.target_layers, "embed"))
                 # Six shared interventions, plus sender text on T1.
                 controls = b * (6 + int(ds.described) + 2 * len(control_layers))
+                if regime == "held_out_categories":
+                    controls += b * len(control_layers)
                 if ds.described:
                     controls += batches(
                         sum(
@@ -630,6 +757,8 @@ def planned_forwards(c, ds, keyword_map, before_screen):
                     + identity_selection
                     + b * (8 if ds.described else 9)
                 )
+                if c.keyword_baseline and regime in KEYWORD_REGIMES:
+                    cell += len(c.game_alphas) * inner + 3 * b
                 parts.append(
                     {"controls": controls, "identity_selection": identity_selection, "cell": cell}
                 )
@@ -644,10 +773,19 @@ def planned_forwards(c, ds, keyword_map, before_screen):
     return plan
 
 
-def inner_games(c, ds, split, receiver, rng):
+def inner_games(c, ds, split, receiver, rng, regime=None):
     games = []
     for tn, tt, vn, vt in ridge.inner_partitions(split):
-        rows = game_rows(ds, vn, vt, rng)
+        if regime in LEXICAL_REGIMES:
+            pool = tuple(
+                n for n in range(len(ds.items)) if n not in tn and n not in split.test_names
+            )
+            rows = game_rows(ds, vn, vt, rng, 0, pool)
+            allowed = {ds.items[n].target for n in pool}
+            if any(not set(row.candidates) <= allowed for row in rows):
+                raise RuntimeError("Inner candidate escaped lexical pool")
+        else:
+            rows = game_rows(ds, vn, vt, rng)
         carriers = token_groups(c, ds, receiver, rows, [vocab.FILLER] * len(rows), single=True)
         games.append(
             ridge.InnerGame(
@@ -719,9 +857,39 @@ class Game:
     metadata: list
     donors: dict
     shuffle: dict
+    source_donors: dict = field(default_factory=dict)
+    span_diagnostics: dict = field(default_factory=dict)
 
 
-def prepare(c, ds, receiver, sender, split, y, ranks, rng, offset, inventory, checks):
+def span_oracle(train, test):
+    """Project onto the training affine span and measure its rank and test energy."""
+    train, test = train.double(), test.double()
+    mean = train.mean(0)
+    _, singular, vh = torch.linalg.svd(train - mean, full_matrices=False)
+    basis = vh[singular > 1e-6 * singular.max()].T
+    centred = test - mean
+    coordinates = centred @ basis
+    energy = centred.square().sum(dim=1)
+    diagnostics = {
+        "span_rank": basis.shape[1],
+        "span_dimension": train.shape[1],
+        "span_train_rows": train.shape[0],
+        "span_energy_fraction": (
+            None if (energy == 0).any()
+            else float((coordinates.square().sum(dim=1) / energy).mean())
+        ),
+    }
+    return mean + coordinates @ basis.T, diagnostics
+
+
+def prepare(c, ds, receiver, sender, split, y, ranks, rng, offset, inventory, checks, regime=None):
+    # Four-exemplar smoke folds have only one test exemplar per category.
+    # Use another exemplar at the held-out template in that case.
+    external_same = not ds.described and min(
+        Counter(ds.items[n].kind for n in split.test_names).values()
+    ) == 1
+    if external_same and not c.smoke:
+        raise RuntimeError("Same-category donor from training requires smoke mode")
     rows = game_rows(ds, split.test_names, split.test_templates, rng, offset)
     carrier = token_groups(c, ds, receiver, rows, [vocab.FILLER] * len(rows), single=True)
     text = token_groups(c, ds, receiver, rows, [r.target for r in rows], single=True)
@@ -752,11 +920,19 @@ def prepare(c, ds, receiver, sender, split, y, ranks, rng, offset, inventory, ch
         raw["literal"].append(literal)
         raw["no_message"].append(vocab.receiver_forward(receiver, a).label_logits)
     shared = {k: metrics(torch.cat(v), rows) for k, v in raw.items()}
+    span_diagnostics = {}
     for k, values in y.items():
         native = ridge.score_vectors(receiver, carrier, values[idx], k)
         shared[f"native/{k}"] = metrics(native, rows)
         mean = values[train].double().mean(0).expand(len(idx), -1)
         shared[f"mean_only/{k}"] = metrics(ridge.score_vectors(receiver, carrier, mean, k), rows)
+        if regime == "held_out_categories":
+            projected, span_diagnostics[f"span_oracle/{k}"] = span_oracle(
+                values[train], values[idx]
+            )
+            shared[f"span_oracle/{k}"] = metrics(
+                ridge.score_vectors(receiver, carrier, projected, k), rows
+            )
     checks.update(
         shifted_differs_on_every_row=True,
         text=shared["text"][:, 1].mean(),
@@ -784,6 +960,7 @@ def prepare(c, ds, receiver, sender, split, y, ranks, rng, offset, inventory, ch
     )
     metadata = []
     donors = defaultdict(list)
+    source_donors = defaultdict(list)
     permutations = ds.donor_maps(split.test_names, rng)
     within_type = {}
     if ds.described:
@@ -816,6 +993,8 @@ def prepare(c, ds, receiver, sender, split, y, ranks, rng, offset, inventory, ch
                 lens_rank={f"{s}/{k}": min(v[index].values()) for (s, k), v in ranks.items()},
                 lens_rank_by_spelling={f"{s}/{k}": v[index] for (s, k), v in ranks.items()},
             )
+            if regime == "lexical_clean" and metadata[-1]["content_overlap"] != 0:
+                raise RuntimeError("Lexical clean test row overlaps training content")
         for d, mapping in enumerate(permutations):
             donors[f"deranged/{d}"].append(positions[mapping[n], t])
         options = [
@@ -828,8 +1007,17 @@ def prepare(c, ds, receiver, sender, split, y, ranks, rng, offset, inventory, ch
             donors["same_type_deranged"].append(positions[within_type[n], t])
         else:
             same = [i for i in split.test_names if i != n and ds.items[i].kind == item.kind]
-            donors["same_category_donor"].append(positions[int(rng.choice(same)), t])
-    return Game(rows, carrier, shared, metadata, donors, ds.donor_maps(split.train_names, rng)[0])
+            if external_same:
+                same = same or [
+                    i for i in split.train_names if i != n and ds.items[i].kind == item.kind
+                ]
+                source_donors["same_category_donor"].append(int(rng.choice(same)) * ds.width + t)
+            else:
+                donors["same_category_donor"].append(positions[int(rng.choice(same)), t])
+    return Game(
+        rows, carrier, shared, metadata, donors, ds.donor_maps(split.train_names, rng)[0],
+        source_donors, span_diagnostics,
+    )
 
 
 def gates(games, checks):
@@ -847,7 +1035,7 @@ def gates(games, checks):
         checks.update(sender_text_accuracy=acc, sender_text_warning=acc < 0.9)
 
 
-def score_cell(c, ds, receiver, x, y, identity, split, game, games, layer):
+def score_cell(c, ds, receiver, x, y, identity, split, game, games, layer, x_kw=None):
     model, selection = fit(c, ds, receiver, split, games, x, y, layer, game.shuffle)
     idx = ridge.pair_indices(split.test_names, split.test_templates, ds.width, receiver.device)
     predictions = model.predict(x[idx]).split(y.shape[1], dim=1)
@@ -861,6 +1049,18 @@ def score_cell(c, ds, receiver, x, y, identity, split, game, games, layer):
         vectors["identity_bridge"] = identity_model.predict(x[idx])
         selection["identity_game"] = criterion
     vectors.update({key: predictions[0][order] for key, order in game.donors.items()})
+    for key, order in game.source_donors.items():
+        vectors[key] = model.predict(x[order])[:, :y.shape[1]]
+    if x_kw is not None:
+        criterion = ridge.select_game_lambda(
+            receiver, x_kw, {layer: y}, split, ds.width, games, c.game_alphas
+        )[layer]
+        train = ridge.pair_indices(split.train_names, split.train_templates, ds.width, x_kw.device)
+        keyword_model = ridge.ridge_fit(x_kw[train], y[train], criterion["lambda"])
+        vectors["keyword_map"] = keyword_model.predict(x_kw[idx])
+        vectors["keyword_state"] = model.predict(x_kw[idx])[:, :y.shape[1]]
+        vectors["keyword_map_deranged"] = vectors["keyword_map"][game.donors["deranged/0"]]
+        selection["keyword_game"] = criterion
     return {
         k: metrics(ridge.score_vectors(receiver, game.carriers, v, layer), game.rows)
         for k, v in vectors.items()
@@ -894,6 +1094,7 @@ def summary(conditions, metadata):
         use = np.isfinite(v[:, 1])
         report[k] = {
             "n": int(use.sum()),
+            "correct": int(v[use, 1].sum()),
             "accuracy": float(v[use, 1].mean()) if use.any() else None,
             "logp_correct": float(v[use, 2].mean()) if use.any() else None,
             "accuracy_by_correct_label": {
@@ -926,6 +1127,15 @@ def write_rows(stream, context, ds, game, conditions):
         record["donor_types"] = {
             k: game.metadata[game.donors[k][j]]["type"] for k in record["donors"]
         }
+        for k, order in game.source_donors.items():
+            if k in conditions:
+                item = ds.items[order[j] // ds.width]
+                record["donors"][k] = item.key
+                record["donor_types"][k] = item.kind
+        if "keyword_map_deranged" in conditions:
+            donor = game.metadata[game.donors["deranged/0"][j]]
+            record["donors"]["keyword_map_deranged"] = donor[ds.cluster]
+            record["donor_types"]["keyword_map_deranged"] = donor["type"]
         stream.write(json.dumps(record, allow_nan=False) + "\n")
 
 
@@ -967,6 +1177,14 @@ def run_concept_bridge(c, receiver, sender, stimuli=None):
         "checks": {},
         "per_seed": [],
     }
+    if c.category_holdout:
+        result["outcome_guide_held_out_categories"] = HELD_OUT_CATEGORY_GUIDE
+        if c.smoke:
+            result["reading_notes"] += (
+                " Category-holdout smoke uses 12 x 4. In held-out-exemplar folds with a single "
+                "test exemplar per category, the same-category donor uses a different training "
+                "exemplar at the held-out template."
+            )
     audit = result["checks"]
     count = 0
 
@@ -1003,15 +1221,26 @@ def run_concept_bridge(c, receiver, sender, stimuli=None):
             )
             save(partial, result)
             check_count(count, plan["prescreen"], "prescreen")
-            x, y, identities, ranks = capture_states(c, ds, receiver, sender, audit)
+            x, y, identities, ranks, x_kw = capture_states(
+                c, ds, receiver, sender, audit, inventory
+            )
             check_count(count, plan["prescreen"] + plan["capture"], "shared")
             stream = stack.enter_context(gzip.open(c.rows_out, "xt", encoding="utf-8"))
             prepared = {}
             # Prepare every seed's blocking controls before calling either selector or ridge_fit.
             for seed in c.seeds:
                 start = count
-                stages = splits(ds, seed)
-                report = {"seed": seed, "complete": False, "regimes": {}}
+                stages = splits(ds, seed, c)
+                report = {
+                    "seed": seed, "complete": False, "regimes": {},
+                    "planned_batched_forwards": plan["seeds"][str(seed)]["total"],
+                }
+                if c.lexical_folds:
+                    total = len(lexical_groups(ds))
+                    report.update(
+                        lexical_group_indices=lexical_group_indices(c, seed, total),
+                        lexical_groups_total=total,
+                    )
                 path = f"{c.out}.seed-{seed}.partial"
                 save(path, report, "x")
                 result["per_seed"].append(report)
@@ -1023,7 +1252,8 @@ def run_concept_bridge(c, receiver, sender, stimuli=None):
                     for fi, split in enumerate(folds):
                         fold_start = count
                         checks = {}
-                        section["folds"].append({"split": asdict(split), "checks": checks})
+                        fold_report = {"split": asdict(split), "checks": checks}
+                        section["folds"].append(fold_report)
                         game = prepare(
                             c,
                             ds,
@@ -1032,11 +1262,47 @@ def run_concept_bridge(c, receiver, sender, stimuli=None):
                             split,
                             y,
                             ranks,
-                            np.random.default_rng([seed, ri, fi]),
+                            np.random.default_rng(
+                                [seed, 5077 if regime in LEXICAL_REGIMES else ri, fi]
+                            ),
                             2 * fi if regime == "paraphrase" else 0,
                             inventory,
                             checks,
+                            regime,
                         )
+                        if not ds.described:
+                            fold_report["same_category_donor_from_training"] = (
+                                "same_category_donor" in game.source_donors
+                            )
+                        if game.span_diagnostics:
+                            fold_report["controls"] = {
+                                key: {
+                                    **summary({key: game.shared[key]}, game.metadata)[key],
+                                    **diagnostics,
+                                }
+                                for key, diagnostics in game.span_diagnostics.items()
+                            }
+                        if regime in LEXICAL_REGIMES:
+                            counts = Counter(ds.items[n].kind for n in split.train_names)
+                            overlaps = Counter(r["content_overlap"] for r in game.metadata)
+                            fold_report.update(
+                                train_count_by_type={
+                                    kind: counts[kind]
+                                    for kind in dict.fromkeys(i.kind for i in ds.items)
+                                },
+                                zero_overlap_fraction=overlaps[0] / len(game.metadata),
+                            )
+                            count_key = (
+                                "excluded_count" if regime == "lexical_clean" else "not_drawn_count"
+                            )
+                            fold_report[count_key] = (
+                                len(ds.items) - len(split.test_names) - len(split.train_names)
+                            )
+                            if regime == "lexical_matched":
+                                fold_report["content_overlap_histogram"] = dict(overlaps)
+                                clean_game = prepared[seed]["lexical_clean"][1][fi]
+                                if game.rows != clean_game.rows or game.donors != clean_game.donors:
+                                    raise RuntimeError("Lexical paired test draws differ")
                         expected = plan["seeds"][str(seed)]["folds"][regime][fi]["controls"]
                         check_count(count - fold_start, expected, "prefit controls")
                         games.append(game)
@@ -1073,7 +1339,7 @@ def run_concept_bridge(c, receiver, sender, stimuli=None):
                         section["controls"]["keyword_text"]["interpretation"] = (
                             "optimistic by construction"
                         )
-                        if regime == "held_out_concepts":
+                        if regime == "held_out_concepts" or regime in LEXICAL_REGIMES:
                             section["zero_overlap_fraction"] = sum(
                                 r["content_overlap"] == 0 for r in meta
                             ) / len(meta)
@@ -1087,16 +1353,23 @@ def run_concept_bridge(c, receiver, sender, stimuli=None):
                 for ri, regime in enumerate(prepared[report["seed"]])
             ]
             jobs.sort(key=lambda job: job[2] != "seen_descriptions")
+            clean_scores = {}
             for report, ri, regime in jobs:
                 seed = report["seed"]
                 start = count
                 folds, games = prepared[seed].pop(regime)
                 section = report["regimes"][regime]
+                rng_regime = 5077 if regime in LEXICAL_REGIMES else ri
                 inner = [
-                    inner_games(c, ds, split, receiver, np.random.default_rng([seed, ri, fi, 1]))
+                    inner_games(
+                        c, ds, split, receiver,
+                        np.random.default_rng([seed, rng_regime, fi, 1]),
+                        regime,
+                    )
                     for fi, split in enumerate(folds)
                 ]
                 meta = [r for g in games for r in g.metadata]
+                keyword = c.keyword_baseline and regime in KEYWORD_REGIMES
                 for site, layer, target in cells(c, ds, regime):
                     first = count
                     context = {"site": site, "sender_layer": layer, "target_layer": target}
@@ -1114,6 +1387,7 @@ def run_concept_bridge(c, receiver, sender, stimuli=None):
                             game,
                             ig,
                             target,
+                            *([x_kw[site, layer]] if keyword else []),
                         )
                         fits.append(record)
                         write_rows(
@@ -1128,9 +1402,8 @@ def run_concept_bridge(c, receiver, sender, stimuli=None):
                     expected = sum(f["cell"] for f in plan["seeds"][str(seed)]["folds"][regime])
                     check_count(count - first, expected, "cell")
                     full = {k: np.concatenate(v) for k, v in parts.items()}
-                    full["deranged"] = np.mean(
-                        [full.pop(f"deranged/{d}") for d in range(4)], axis=0
-                    )
+                    deranged = [full[f"deranged/{d}"] for d in range(4)]
+                    full["deranged"] = np.mean(deranged, axis=0)
                     full["no_message"] = np.concatenate([g.shared["no_message"] for g in games])
                     cell = {
                         **context,
@@ -1139,12 +1412,34 @@ def run_concept_bridge(c, receiver, sender, stimuli=None):
                         "conditions": summary(full, meta),
                         "paired": {},
                     }
-                    for baseline in ("deranged", "no_message"):
+                    # Preserve the published row-level mean and count the individual draws.
+                    conditions = cell["conditions"]
+                    aggregate = conditions["deranged"]
+                    del aggregate["correct"]
+                    aggregate.update(
+                        n_draws=sum(conditions[f"deranged/{d}"]["n"] for d in range(4)),
+                        correct_draws=sum(conditions[f"deranged/{d}"]["correct"] for d in range(4)),
+                    )
+                    baselines = ["deranged", "no_message"]
+                    if "keyword_map" in full:
+                        baselines.extend(("keyword_map", "keyword_state"))
+                    for baseline in baselines:
                         delta = full["intact"][:, 1:] - full[baseline][:, 1:]
                         cell["paired"][baseline] = {
                             unit: cluster_contrast(delta, [r[key] for r in meta], unit)
                             for unit, key in [(ds.cluster, ds.cluster)]
                             + ([] if ds.described else [("category", "type")])
+                        }
+                    key = (seed, site, layer, target)
+                    if regime == "lexical_clean":
+                        clean_scores[key] = (full["intact"][:, 1:], cell)
+                    elif regime == "lexical_matched":
+                        clean, clean_cell = clean_scores.pop(key)
+                        clean_cell["paired"]["clean_minus_matched"] = {
+                            "concept": cluster_contrast(
+                                clean - full["intact"][:, 1:],
+                                [r["concept"] for r in meta], "concept",
+                            )
                         }
                     section["cells"].append(cell)
                     if regime == "seen_descriptions":
@@ -1188,6 +1483,10 @@ def parse_args(argv=None):
     parser.add_argument("--sender-layers", nargs="+")
     parser.add_argument("--target-layers", nargs="+", default=["0", "embed"])
     parser.add_argument("--game-alphas", type=float, nargs="+", default=ridge.GAME_ALPHAS)
+    parser.add_argument("--category-holdout", action="store_true")
+    parser.add_argument("--lexical-folds", type=int, default=0)
+    parser.add_argument("--lexical-seed-count", type=int)
+    parser.add_argument("--keyword-baseline", action="store_true")
     args = vars(parser.parse_args(argv))
     args["seeds"] = tuple(args["seeds"] or (range(1) if args["smoke"] else range(5)))
     args["game_alphas"] = tuple(sorted(args["game_alphas"]))
