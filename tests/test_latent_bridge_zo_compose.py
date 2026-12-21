@@ -1,9 +1,10 @@
 """Six-colour CPU decoder and end-to-end checks for the pair-holdout bridge."""
 
 import gzip
+import hashlib
 import json
 from collections import Counter
-from dataclasses import replace
+from dataclasses import asdict, replace
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,8 @@ from torch import nn
 
 from experiments.latent_bridge_zo import compose_bridge as cb
 from tests.test_latent_bridge_zo_twoobj import toy_receiver
+
+EXTENDED_GAME_ALPHAS = (0.001, 0.01, 0.1, 1.0, 10.0, 100.0)
 
 
 def config(tmp_path, **kwargs):
@@ -139,6 +142,7 @@ def test_metrics_and_pair_clustering():
     choices.append(next(i for i, c in enumerate(rows[3].candidates) if c not in items[1].colours))
     logits = torch.nn.functional.one_hot(torch.tensor(choices), 4).float()
     m = cb.metrics(logits, rows)
+    assert m["correct"] == 1 and m["total"] == 4
     assert m["presence"] == 0.75
     assert m["binding"] == pytest.approx(1 / 3)
     assert m["other_present_rate"] == 0.5
@@ -148,8 +152,80 @@ def test_metrics_and_pair_clustering():
 
 def test_counts_default_and_smoke(tmp_path):
     default = config(tmp_path, smoke=False, seeds=tuple(range(5)))
+    assert default.sources == cb.SOURCES == ("two_slot", cb.END, cb.SECOND)
+    assert default.target_layers == (0, 2)
+    assert config(tmp_path).target_layers == (0,)
     assert cb.planned_forwards(default)["total"] == 33315
     assert cb.planned_forwards(config(tmp_path))["total"] == 388
+    extended = replace(default, game_alphas=EXTENDED_GAME_ALPHAS)
+    assert cb.planned_forwards(extended)["total"] == 45735
+    assert cb.planned_forwards(replace(default, receiver_blocks=(0,)))["cells"] == 9
+    both = replace(extended, noun_orders="both")
+    assert both.sources == (*cb.SOURCES, "two_slot_positional")
+    assert cb.planned_forwards(both)["total"] == 104415
+    filtered = replace(both, receiver_blocks=(0,))
+    assert cb.planned_forwards(filtered)["total"] == 52525
+    assert cb.planned_forwards(filtered)["cells"] * 2 == cb.planned_forwards(both)["cells"]
+    assert cb.planned_forwards(replace(filtered, smoke=True, seeds=(0,)))["total"] == 1358
+
+
+@pytest.mark.parametrize(
+    ("smoke", "digest"),
+    [
+        (False, "9369003901470530716acd1dc544f2c479a738931c9dff5f62a94aef8f999f9c"),
+        (True, "62055427ce5f219dd75c1ce720938c46cf9d919c4065439d46f622f43a8285a0"),
+    ],
+)
+def test_default_draws_unchanged(tmp_path, smoke, digest):
+    cfg = config(tmp_path, smoke=smoke, seeds=(0,) if smoke else tuple(range(5)))
+    items = cb.profiles(cfg.contexts, base_contexts=cfg.base_contexts)
+    draws = []
+    for seed in cfg.seeds:
+        draws.append(
+            [
+                [asdict(p) for p in items],
+                [
+                    (q.profile.id, q.object_index, q.candidates, q.question_template)
+                    for q in cb.queries(items, seed)
+                ],
+                cb.donor_maps(cfg, seed),
+                {str(k): asdict(v) for k, v in cb.splits(cfg, seed).items()},
+            ]
+        )
+    assert hashlib.sha256(json.dumps(draws).encode()).hexdigest() == digest
+
+
+def test_cli_options(tmp_path):
+    cfg = config(tmp_path)
+    args = [
+        arg
+        for name in ("sender", "sender_rev", "receiver", "receiver_rev", "out", "rows_out")
+        for arg in ("--" + name.replace("_", "-"), getattr(cfg, name))
+    ]
+    assert cb.parse_args(args).game_alphas == cb.ridge.GAME_ALPHAS
+    parsed = cb.parse_args(
+        args
+        + ["--game-alphas", "10", "0.01", "1", "--noun-orders", "both", "--receiver-blocks", "0"]
+    )
+    assert parsed.game_alphas == (0.01, 1.0, 10.0)
+    assert parsed.noun_orders == "both" and parsed.target_layers == (0,)
+    for grid, error in (
+        (["0"], "positive"),
+        (["-1"], "positive"),
+        (["nan"], "finite"),
+        (["inf"], "finite"),
+        (["1", "1.0"], "Duplicate"),
+    ):
+        with pytest.raises(ValueError, match=error):
+            cb.parse_args(args + ["--game-alphas", *grid])
+    with pytest.raises(SystemExit):
+        cb.parse_args(args + ["--game-alphas"])
+    with pytest.raises(ValueError, match="increasing"):
+        replace(cfg, game_alphas=(10.0, 1.0)).validate()
+    with pytest.raises(ValueError, match="block 0"):
+        cb.parse_args(args + ["--receiver-blocks", "2"])
+    with pytest.raises(ValueError, match="distinct"):
+        cb.parse_args(args + ["--receiver-blocks", "0", "0"])
 
 
 def test_full_pipeline(tmp_path, monkeypatch):
@@ -172,12 +248,12 @@ def test_full_pipeline(tmp_path, monkeypatch):
             if (cb.COLOURS.index(p.colours[1]) - cb.COLOURS.index(p.colours[0])) % 6 != fold
         }
 
-    def checked_selection(receiver, parts, layer, games):
+    def checked_selection(receiver, parts, layer, games, game_alphas):
         for train, validation in games:
             assert set(train.tolist()).isdisjoint(validation.ids.tolist())
             assert set(train.tolist()).union(validation.ids.tolist()) == allowed()
             assert {q.profile.id for q in validation.rows} == set(validation.ids.tolist())
-        return select(receiver, parts, layer, games)
+        return select(receiver, parts, layer, games, game_alphas)
 
     def checked_fit(parts, train, alpha):
         assert set(train.tolist()) == allowed()
@@ -189,6 +265,7 @@ def test_full_pipeline(tmp_path, monkeypatch):
     result = cb.run_compose_bridge(cfg, receiver, sender)
     assert len(actual_fits) == 19
     assert sender.model.calls + receiver.model.calls == result["batched_forwards"] == 388
+    assert result["game_alpha_grid"] == cb.ridge.GAME_ALPHAS
     assert json.loads(cb.Path(cfg.out).read_text())["complete"]
     seed = result["per_seed"][0]
     assert seed["complete"] and json.loads(cb.output_paths(cfg)[2].read_text())["complete"]
@@ -214,7 +291,8 @@ def test_full_pipeline(tmp_path, monkeypatch):
         assert len(held["selections"]) == 5
         assert held["paired"]["intact_minus_deranged"]["n_clusters"] == 30
         assert held["paired"]["intact_minus_no_message"]["n_clusters"] == 30
-        for comparison in held["paired"].values():
+        for name in ("intact_minus_deranged", "intact_minus_no_message"):
+            comparison = held["paired"][name]
             for q in comparison["per_query"]:
                 assert q["n_clusters"] == 30
                 assert {"presence", "binding"} <= q.keys()
@@ -243,12 +321,32 @@ def test_full_pipeline(tmp_path, monkeypatch):
         cb.run_compose_bridge(cfg, receiver, sender)
 
 
-@pytest.mark.parametrize("name", ["native_R0", "no_message"])
+@pytest.mark.parametrize("name", ["native_R0", "no_message", "full_text"])
 def test_failed_controls(name):
     q = dict(accuracy=0.5, predicted_labels={"A": 10}, total=10)
     report = dict(per_query=[q, q])
     with pytest.raises(RuntimeError, match="Blocking"):
         cb.block_preflight({name: report})
+
+
+@pytest.mark.parametrize("query_index", [0, 1])
+def test_sender_order_control_threshold(query_index):
+    threshold = cb.twoobj.CONTROL_THRESHOLD
+    forward = [dict(accuracy=1.0) for _ in range(2)]
+    reversed_queries = [dict(accuracy=threshold) for _ in range(2)]
+    reversed_queries[query_index]["accuracy"] -= 0.01
+    report = dict(
+        per_query=[dict(accuracy=(1 + q["accuracy"]) / 2) for q in reversed_queries],
+        by_sender_order=dict(
+            forward=dict(per_query=forward), reversed=dict(per_query=reversed_queries)
+        ),
+    )
+    assert all(q["accuracy"] >= threshold for q in report["per_query"])
+    with pytest.raises(RuntimeError, match="Blocking full_text_sender_order"):
+        cb.block_preflight({"full_text_sender_order": report})
+    reversed_queries[query_index]["accuracy"] = threshold
+    report["per_query"][query_index]["accuracy"] = (1 + threshold) / 2
+    cb.block_preflight({"full_text_sender_order": report})
 
 
 def test_later_seed_blocks_before_fit(tmp_path, monkeypatch):
@@ -420,3 +518,213 @@ def test_label_a_share_is_recorded_only():
     q = dict(accuracy=0.25, predicted_labels={"A": 0}, total=10)
     cb.block_preflight({"no_message": {"per_query": [q]}})
     assert q["label_A_share_at_least_0_75"] is False
+
+
+def test_modal_label():
+    q = dict(accuracy=0.25, predicted_labels={"A": 1, "B": 6, "C": 1}, total=8)
+    cb.block_preflight({"no_message": {"per_query": [q]}})
+    assert q["modal_label"] == "B"
+    assert q["modal_label_tied"] is False
+    assert q["modal_label_share"] == 0.75
+    assert q["label_A_share_at_least_0_75"] is False
+
+
+def test_modal_label_tied():
+    q = dict(accuracy=0.25, predicted_labels={"A": 1, "B": 4, "C": 4, "D": 1}, total=10)
+    cb.block_preflight({"no_message": {"per_query": [q]}})
+    assert q["modal_label"] == "B"
+    assert q["modal_label_tied"] is True
+    assert q["modal_label_share"] == 0.4
+
+
+@pytest.mark.parametrize("smoke", [False, True])
+def test_both_order_profiles_and_folds(tmp_path, smoke):
+    cfg = config(tmp_path, smoke=smoke, noun_orders="both")
+    base = cfg.base_contexts
+    items = cb.profiles(cfg.contexts, base_contexts=base)
+    assert cfg.contexts == 2 * base
+    for pair in range(len(cb.PAIRS)):
+        for ctx in range(base):
+            forward = items[pair * cfg.contexts + ctx]
+            reverse = items[forward.id + base]
+            assert replace(reverse, id=forward.id, group=ctx) == forward
+            assert cb.sender_view(forward, cfg) is forward
+            view = cb.sender_view(reverse, cfg)
+            assert view.nouns == forward.nouns[::-1]
+            assert view.colours == forward.colours[::-1]
+    sender = backend(True)
+    forward, reverse = [cb.queries(items, 0)[2 * i] for i in (0, base)]
+    views = [cb.sender_query(row, cfg) for row in (forward, reverse)]
+    for row, view in zip((forward, reverse), views, strict=True):
+        assert view.correct_label == row.correct_label
+        assert view.candidates == row.candidates
+        assert view.prompt((True, True)).content.split("\nEnd\n")[1] == (
+            row.prompt((True, True)).content.split("\nEnd\n")[1]
+        )
+    tokens = cb.token_ids(sender)
+    prepared = cb.prepared(sender, views, (True, True), tokens, prefix=True)
+    for i, row in enumerate(views):
+        ids = prepared.batch.input_ids[i].tolist()
+        end = int(prepared.sites["delimiter"][i])
+        keys = [tokens[" " + word] for word in (*row.profile.nouns, *row.profile.colours)]
+        a, b, x, y = [ids.index(token) for token in keys]
+        assert a < x < b < y < end
+        assert int(prepared.sites["first"][i]) == x
+        assert int(prepared.sites["second"][i]) == y
+    for seed in range(5):
+        rows = cb.queries(items, seed)
+        assert Counter(q.correct_label for q in rows) == dict.fromkeys(range(4), len(rows) // 4)
+        splits = cb.splits(cfg, seed)
+        key = ("seen_pairs", 0)
+        seen = splits[key]
+        last = 2 if smoke else 4
+        held = set(range(base - last, base))
+        assert set(seen.test_templates) == held | {c + base for c in held}
+        assert set(seen.train_templates) == set(range(2 * base)) - set(seen.test_templates)
+        folds = cb.axes(cfg, key, seen)
+        assert len(folds) == min(base - last, cb.ridge.INNER_FOLDS)
+        for _, tc, _, vc in folds:
+            assert {c % base for c in tc}.isdisjoint(c % base for c in vc)
+            assert {c for c in vc if c < base} == {c - base for c in vc if c >= base}
+        for fold in range(1, 6):
+            held_key = ("held_out_pairs", fold)
+            for _, tc, _, vc in cb.axes(cfg, held_key, splits[held_key]):
+                assert tc == vc == tuple(range(cfg.contexts))
+    partitions = [list(p) for p in seen.inner_validation_templates]
+    i, j = (next(i for i, c in enumerate(p) if c >= base) for p in partitions[:2])
+    partitions[0][i], partitions[1][j] = partitions[1][j], partitions[0][i]
+    with pytest.raises(RuntimeError, match="both orders"):
+        cb.axes(cfg, key, replace(seen, inner_validation_templates=tuple(map(tuple, partitions))))
+
+
+def test_object_indexed_components(tmp_path):
+    cfg = config(tmp_path, noun_orders="both")
+    first = torch.arange(16).reshape(16, 1)
+    second = first + 100
+    targets = torch.zeros(16, 2)
+    bank = {("first", 11): first, ("second", 11): second}
+    positional = cb.components("two_slot_positional", 11, bank, targets, cfg)
+    indexed = cb.components("two_slot", 11, bank, targets, cfg)
+    fixed = cb.components("two_slot", 11, bank, targets, replace(cfg, noun_orders="fixed"))
+    assert fixed[0][0] is positional[0][0] is first
+    assert fixed[1][0] is positional[1][0] is second
+    for i in range(len(first)):
+        order = int(i % cfg.contexts >= cfg.base_contexts)
+        for slot in range(2):
+            assert torch.equal(indexed[slot][0][i], positional[slot ^ order][0][i])
+
+
+def test_extended_game_grid_keeps_draws(tmp_path, monkeypatch):
+    draws = []
+    for name in ("queries", "donor_maps", "splits"):
+        original = getattr(cb, name)
+
+        def record(*args, original=original, name=name):
+            result = original(*args)
+            draws.append((name, result))
+            return result
+
+        monkeypatch.setattr(cb, name, record)
+
+    def run(cfg):
+        draws.clear()
+        sender, receiver = backend(True), backend(False)
+        result = cb.run_compose_bridge(cfg, receiver, sender)
+        assert result["complete"]
+        assert result["batched_forwards"] == sender.model.calls + receiver.model.calls
+        assert result["batched_forwards"] == result["planned_forwards"]["total"]
+        assert result["game_alpha_grid"] == result["config"]["game_alphas"] == cfg.game_alphas
+        seed = result["per_seed"][0]
+        assert seed["controls"]["receiver_to_receiver"]["alpha"] == 0.1
+        for cell in seed["cells"]:
+            for regime in cell["regimes"].values():
+                for selection in regime["selections"]:
+                    for kind in ("game", "reconstruction"):
+                        criterion = selection[kind]
+                        assert set(criterion["inner_criterion_by_alpha"]) == set(
+                            map(str, cfg.game_alphas)
+                        )
+                        assert criterion["alpha"] in cfg.game_alphas
+                        assert criterion["grid_edge"] == (
+                            criterion["alpha"] in (cfg.game_alphas[0], cfg.game_alphas[-1])
+                        )
+        return draws.copy()
+
+    original_draws = run(config(tmp_path))
+    extended_path = tmp_path / "extended"
+    extended_path.mkdir()
+    assert run(config(extended_path, game_alphas=EXTENDED_GAME_ALPHAS)) == original_draws
+
+
+def test_both_orders_pipeline(tmp_path):
+    cfg = config(
+        tmp_path, noun_orders="both", game_alphas=EXTENDED_GAME_ALPHAS, receiver_blocks=(0,)
+    )
+    receiver, sender = backend(False), backend(True)
+    result = cb.run_compose_bridge(cfg, receiver, sender)
+    assert result["noun_orders"] == "both"
+    assert result["complete"]
+    assert result["batched_forwards"] == receiver.model.calls + sender.model.calls == 1358
+    assert result["batched_forwards"] == result["planned_forwards"]["total"]
+    seed = result["per_seed"][0]
+    assert seed["planned_forwards"] == seed["batched_forwards"] == 1358
+    assert seed["controls"]["full_text_sender_order"]["accuracy"] == 1
+    order_control = seed["controls"]["full_text_sender_order"]["by_sender_order"]
+    assert order_control["reversed"]["accuracy"] == 1
+    assert seed["controls"]["no_message"]["modal_label"] == "A"
+    assert {q["modal_label"] for q in seed["controls"]["no_message"]["per_query"]} == {"A"}
+    assert seed["controls"]["receiver_to_receiver"]["alpha"] == 0.1
+    assert {row["sender_order"] for row in seed["site_audit"]} == {"forward", "reversed"}
+    reversed_site = next(r for r in seed["site_audit"] if r["sender_order"] == "reversed")
+    assert reversed_site["sender"][cb.FIRST]["decoded_token"] == " blue"
+    assert reversed_site["receiver_target"][cb.FIRST]["decoded_token"] == " red"
+    assert {cell["source"] for cell in seed["cells"]} == set(cfg.sources)
+    for cell in seed["cells"]:
+        for regime, report in cell["regimes"].items():
+            per_order_total = 240 if regime == "held_out_pairs" else 120
+            for condition, stats in report["conditions"].items():
+                assert stats["total"] == 2 * per_order_total
+                assert stats["correct"] == sum(q["correct"] for q in stats["per_query"])
+                by_order = stats["by_sender_order"]
+                assert set(by_order) == {"forward", "reversed"}
+                assert stats["correct"] == sum(s["correct"] for s in by_order.values())
+                for order_name, order in by_order.items():
+                    assert order["total"] == per_order_total
+                    assert [q["total"] for q in order["per_query"]] == [per_order_total // 2] * 2
+                    for q in order["per_query"]:
+                        assert {"correct", "presence", "binding", "other_present_rate"} <= q.keys()
+                        if condition == "no_message":
+                            assert q["donor_follow_rate"] is None
+                        else:
+                            assert 0 <= q["donor_follow_rate"] <= 1
+                    if cell["source"] == "two_slot" and condition == "intact":
+                        assert order["accuracy"] == 1
+                        if order_name == "reversed":
+                            assert all(q["accuracy"] == 1 for q in order["per_query"])
+                    if (
+                        cell["source"] == "two_slot_positional"
+                        and condition == "intact"
+                        and order_name == "reversed"
+                    ):
+                        for q in order["per_query"]:
+                            assert q["accuracy"] == 0
+                            assert q["other_present_rate"] == 1
+            for order, comparisons in report["paired"]["by_sender_order"].items():
+                assert order in ("forward", "reversed")
+                assert set(comparisons) == {"intact_minus_deranged", "intact_minus_no_message"}
+                assert all(len(s["per_query"]) == 2 for s in comparisons.values())
+    reversed_conditions = set()
+    with gzip.open(cfg.rows_out, "rt") as fp:
+        for line in fp:
+            row = json.loads(line)
+            expected = row["nouns"] if row["context"] < cfg.base_contexts else row["nouns"][::-1]
+            assert row["sender_nouns"] == expected
+            assert row["sender_order"] == (
+                "forward" if row["context"] < cfg.base_contexts else "reversed"
+            )
+            assert row["receiver_nouns"] == (
+                expected if row["condition"] == "full_text_sender_order" else row["nouns"]
+            )
+            if row["sender_order"] == "reversed":
+                reversed_conditions.add(row["condition"])
+    assert {"full_text_sender_order", "intact"} <= reversed_conditions
