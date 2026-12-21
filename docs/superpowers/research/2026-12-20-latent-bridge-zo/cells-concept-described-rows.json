@@ -1,0 +1,1901 @@
+{
+ "cells": {
+  "held_out_concepts|description_last_token|S11|T0|rank_full": {
+   "0": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0296,
+      0.0838
+     ],
+     "delta": 0.0558,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1572,
+      -0.0763
+     ],
+     "delta": -0.1168,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     537,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 6,
+     "deranged_of_4x": 13,
+     "intact": 6,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 12
+    }
+   },
+   "1": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0157,
+      0.0614
+     ],
+     "delta": 0.0382,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1961,
+      -0.1183
+     ],
+     "delta": -0.1557,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     574,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 13,
+     "intact": 4,
+     "keyword_last": 6,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "2": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0498,
+      0.1082
+     ],
+     "delta": 0.0786,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1542,
+      -0.0644
+     ],
+     "delta": -0.1093,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     522,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 9,
+     "intact": 5,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "3": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0071,
+      0.0561
+     ],
+     "delta": 0.0311,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1946,
+      -0.1123
+     ],
+     "delta": -0.1542,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     567,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 4,
+     "deranged_of_4x": 9,
+     "intact": 4,
+     "keyword_last": 5,
+     "no_message": 3,
+     "rows": 8
+    }
+   },
+   "4": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0494,
+      0.1164
+     ],
+     "delta": 0.0827,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1826,
+      -0.0898
+     ],
+     "delta": -0.1362,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     460,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 10,
+     "deranged_of_4x": 22,
+     "intact": 11,
+     "keyword_last": 15,
+     "no_message": 6,
+     "rows": 20
+    }
+   }
+  },
+  "held_out_concepts|description_last_token|S11|Tembed|rank_full": {
+   "0": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0288,
+      0.0775
+     ],
+     "delta": 0.052,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1707,
+      -0.0913
+     ],
+     "delta": -0.1317,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     519,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 6,
+     "deranged_of_4x": 13,
+     "intact": 5,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 12
+    }
+   },
+   "1": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0329,
+      0.085
+     ],
+     "delta": 0.058,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1796,
+      -0.1048
+     ],
+     "delta": -0.1422,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     572,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 8,
+     "intact": 3,
+     "keyword_last": 6,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "2": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0247,
+      0.0756
+     ],
+     "delta": 0.0494,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1841,
+      -0.0958
+     ],
+     "delta": -0.1392,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     563,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 8,
+     "intact": 3,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "3": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0273,
+      0.0715
+     ],
+     "delta": 0.0483,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1692,
+      -0.0868
+     ],
+     "delta": -0.1287,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     591,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 4,
+     "deranged_of_4x": 12,
+     "intact": 4,
+     "keyword_last": 5,
+     "no_message": 3,
+     "rows": 8
+    }
+   },
+   "4": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0217,
+      0.0752
+     ],
+     "delta": 0.0479,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.2246,
+      -0.1347
+     ],
+     "delta": -0.1796,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     516,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 10,
+     "deranged_of_4x": 24,
+     "intact": 6,
+     "keyword_last": 15,
+     "no_message": 6,
+     "rows": 20
+    }
+   }
+  },
+  "held_out_concepts|description_last_token|S17|T0|rank_full": {
+   "0": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0457,
+      0.1025
+     ],
+     "delta": 0.0737,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1482,
+      -0.0644
+     ],
+     "delta": -0.1063,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     530,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 6,
+     "deranged_of_4x": 11,
+     "intact": 6,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 12
+    }
+   },
+   "1": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0172,
+      0.0651
+     ],
+     "delta": 0.0415,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1916,
+      -0.1108
+     ],
+     "delta": -0.1497,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     562,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 11,
+     "intact": 5,
+     "keyword_last": 6,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "2": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0771,
+      0.1441
+     ],
+     "delta": 0.1097,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1272,
+      -0.0344
+     ],
+     "delta": -0.0808,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     496,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 12,
+     "intact": 7,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "3": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0438,
+      0.0947
+     ],
+     "delta": 0.0681,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1512,
+      -0.0629
+     ],
+     "delta": -0.1078,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     565,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 4,
+     "deranged_of_4x": 8,
+     "intact": 4,
+     "keyword_last": 5,
+     "no_message": 3,
+     "rows": 8
+    }
+   },
+   "4": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0797,
+      0.1497
+     ],
+     "delta": 0.1138,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1467,
+      -0.0524
+     ],
+     "delta": -0.1003,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     459,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 10,
+     "deranged_of_4x": 26,
+     "intact": 12,
+     "keyword_last": 15,
+     "no_message": 6,
+     "rows": 20
+    }
+   }
+  },
+  "held_out_concepts|description_last_token|S17|Tembed|rank_full": {
+   "0": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0666,
+      0.1299
+     ],
+     "delta": 0.0969,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1228,
+      -0.0314
+     ],
+     "delta": -0.0778,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     517,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 6,
+     "deranged_of_4x": 10,
+     "intact": 5,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 12
+    }
+   },
+   "1": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0453,
+      0.1033
+     ],
+     "delta": 0.0734,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1707,
+      -0.0823
+     ],
+     "delta": -0.1257,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     552,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 9,
+     "intact": 2,
+     "keyword_last": 6,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "2": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0666,
+      0.1265
+     ],
+     "delta": 0.0958,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1362,
+      -0.0479
+     ],
+     "delta": -0.0913,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     520,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 9,
+     "intact": 6,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "3": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0344,
+      0.0801
+     ],
+     "delta": 0.0565,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1722,
+      -0.0838
+     ],
+     "delta": -0.1287,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     583,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 4,
+     "deranged_of_4x": 10,
+     "intact": 4,
+     "keyword_last": 5,
+     "no_message": 3,
+     "rows": 8
+    }
+   },
+   "4": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0973,
+      0.1662
+     ],
+     "delta": 0.1306,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1452,
+      -0.0554
+     ],
+     "delta": -0.1003,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     483,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 10,
+     "deranged_of_4x": 23,
+     "intact": 9,
+     "keyword_last": 15,
+     "no_message": 6,
+     "rows": 20
+    }
+   }
+  },
+  "held_out_concepts|description_last_token|S21|T0|rank_full": {
+   "0": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.1067,
+      0.1879
+     ],
+     "delta": 0.1452,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.0823,
+      0.015
+     ],
+     "delta": -0.0344,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     489,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 6,
+     "deranged_of_4x": 11,
+     "intact": 7,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 12
+    }
+   },
+   "1": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0588,
+      0.1156
+     ],
+     "delta": 0.0876,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1467,
+      -0.0629
+     ],
+     "delta": -0.1048,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     542,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 14,
+     "intact": 5,
+     "keyword_last": 6,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "2": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.113,
+      0.1868
+     ],
+     "delta": 0.1486,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.0823,
+      0.006
+     ],
+     "delta": -0.0389,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     489,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 8,
+     "intact": 8,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "3": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.1082,
+      0.1744
+     ],
+     "delta": 0.1407,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.0853,
+      0.006
+     ],
+     "delta": -0.0404,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     530,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 4,
+     "deranged_of_4x": 9,
+     "intact": 5,
+     "keyword_last": 5,
+     "no_message": 3,
+     "rows": 8
+    }
+   },
+   "4": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.1231,
+      0.1976
+     ],
+     "delta": 0.1598,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1138,
+      -0.015
+     ],
+     "delta": -0.0644,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     447,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 10,
+     "deranged_of_4x": 24,
+     "intact": 15,
+     "keyword_last": 15,
+     "no_message": 6,
+     "rows": 20
+    }
+   }
+  },
+  "held_out_concepts|description_last_token|S21|Tembed|rank_full": {
+   "0": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.128,
+      0.207
+     ],
+     "delta": 0.1658,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.0569,
+      0.0374
+     ],
+     "delta": -0.0105,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     487,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 6,
+     "deranged_of_4x": 11,
+     "intact": 7,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 12
+    }
+   },
+   "1": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0898,
+      0.1538
+     ],
+     "delta": 0.1209,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1123,
+      -0.0284
+     ],
+     "delta": -0.0704,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     532,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 15,
+     "intact": 6,
+     "keyword_last": 6,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "2": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.1145,
+      0.183
+     ],
+     "delta": 0.1482,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.0868,
+      0.003
+     ],
+     "delta": -0.0419,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     507,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 9,
+     "intact": 7,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "3": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.1097,
+      0.1789
+     ],
+     "delta": 0.1441,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.0883,
+      0.0075
+     ],
+     "delta": -0.0404,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     528,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 4,
+     "deranged_of_4x": 10,
+     "intact": 4,
+     "keyword_last": 5,
+     "no_message": 3,
+     "rows": 8
+    }
+   },
+   "4": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.1647,
+      0.2421
+     ],
+     "delta": 0.2036,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.0719,
+      0.0225
+     ],
+     "delta": -0.024,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     460,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 10,
+     "deranged_of_4x": 20,
+     "intact": 12,
+     "keyword_last": 15,
+     "no_message": 6,
+     "rows": 20
+    }
+   }
+  },
+  "held_out_concepts|final_token|S11|T0|rank_full": {
+   "0": {
+    "intact_minus_deranged": {
+     "ci95": [
+      -0.0052,
+      0.0225
+     ],
+     "delta": 0.0086,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.2066,
+      -0.1257
+     ],
+     "delta": -0.1662,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     577,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 6,
+     "deranged_of_4x": 12,
+     "intact": 3,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 12
+    }
+   },
+   "1": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0116,
+      0.043
+     ],
+     "delta": 0.0269,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.2126,
+      -0.1347
+     ],
+     "delta": -0.1737,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     599,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 12,
+     "intact": 3,
+     "keyword_last": 6,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "2": {
+    "intact_minus_deranged": {
+     "ci95": [
+      -0.009,
+      0.0142
+     ],
+     "delta": 0.0026,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.2335,
+      -0.1572
+     ],
+     "delta": -0.1946,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     609,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 12,
+     "intact": 3,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "3": {
+    "intact_minus_deranged": {
+     "ci95": [
+      -0.0022,
+      0.0105
+     ],
+     "delta": 0.0041,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.2156,
+      -0.1392
+     ],
+     "delta": -0.1781,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     634,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 4,
+     "deranged_of_4x": 12,
+     "intact": 3,
+     "keyword_last": 5,
+     "no_message": 3,
+     "rows": 8
+    }
+   },
+   "4": {
+    "intact_minus_deranged": {
+     "ci95": [
+      -0.0019,
+      0.0281
+     ],
+     "delta": 0.0135,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.256,
+      -0.1677
+     ],
+     "delta": -0.2126,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     560,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 10,
+     "deranged_of_4x": 23,
+     "intact": 6,
+     "keyword_last": 15,
+     "no_message": 6,
+     "rows": 20
+    }
+   }
+  },
+  "held_out_concepts|final_token|S11|Tembed|rank_full": {
+   "0": {
+    "intact_minus_deranged": {
+     "ci95": [
+      -0.0004,
+      0.0344
+     ],
+     "delta": 0.0165,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.2126,
+      -0.1287
+     ],
+     "delta": -0.1707,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     543,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 6,
+     "deranged_of_4x": 11,
+     "intact": 3,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 12
+    }
+   },
+   "1": {
+    "intact_minus_deranged": {
+     "ci95": [
+      -0.0004,
+      0.0314
+     ],
+     "delta": 0.0153,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.2141,
+      -0.1362
+     ],
+     "delta": -0.1751,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     584,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 12,
+     "intact": 3,
+     "keyword_last": 6,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "2": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.003,
+      0.0303
+     ],
+     "delta": 0.0165,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.2141,
+      -0.1317
+     ],
+     "delta": -0.1722,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     600,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 12,
+     "intact": 3,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "3": {
+    "intact_minus_deranged": {
+     "ci95": [
+      -0.0124,
+      0.0105
+     ],
+     "delta": -0.0007,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.2171,
+      -0.1377
+     ],
+     "delta": -0.1781,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     614,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 4,
+     "deranged_of_4x": 12,
+     "intact": 3,
+     "keyword_last": 5,
+     "no_message": 3,
+     "rows": 8
+    }
+   },
+   "4": {
+    "intact_minus_deranged": {
+     "ci95": [
+      -0.0236,
+      0.0138
+     ],
+     "delta": -0.0045,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.2665,
+      -0.1796
+     ],
+     "delta": -0.2231,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     551,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 10,
+     "deranged_of_4x": 24,
+     "intact": 6,
+     "keyword_last": 15,
+     "no_message": 6,
+     "rows": 20
+    }
+   }
+  },
+  "held_out_concepts|final_token|S17|T0|rank_full": {
+   "0": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0026,
+      0.0445
+     ],
+     "delta": 0.0232,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.2021,
+      -0.1123
+     ],
+     "delta": -0.1572,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     554,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 6,
+     "deranged_of_4x": 12,
+     "intact": 3,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 12
+    }
+   },
+   "1": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0142,
+      0.0554
+     ],
+     "delta": 0.0344,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1916,
+      -0.1183
+     ],
+     "delta": -0.1542,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     572,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 14,
+     "intact": 3,
+     "keyword_last": 6,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "2": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0135,
+      0.0603
+     ],
+     "delta": 0.0371,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1961,
+      -0.1018
+     ],
+     "delta": -0.1482,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     544,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 10,
+     "intact": 2,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "3": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0007,
+      0.0348
+     ],
+     "delta": 0.018,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1976,
+      -0.1153
+     ],
+     "delta": -0.1572,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     584,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 4,
+     "deranged_of_4x": 11,
+     "intact": 3,
+     "keyword_last": 5,
+     "no_message": 3,
+     "rows": 8
+    }
+   },
+   "4": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0558,
+      0.1108
+     ],
+     "delta": 0.0827,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1901,
+      -0.0883
+     ],
+     "delta": -0.1392,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     500,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 10,
+     "deranged_of_4x": 21,
+     "intact": 7,
+     "keyword_last": 15,
+     "no_message": 6,
+     "rows": 20
+    }
+   }
+  },
+  "held_out_concepts|final_token|S17|Tembed|rank_full": {
+   "0": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0348,
+      0.0857
+     ],
+     "delta": 0.0595,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1617,
+      -0.0749
+     ],
+     "delta": -0.1183,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     547,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 6,
+     "deranged_of_4x": 12,
+     "intact": 4,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 12
+    }
+   },
+   "1": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0243,
+      0.0737
+     ],
+     "delta": 0.0487,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1856,
+      -0.1063
+     ],
+     "delta": -0.1467,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     590,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 10,
+     "intact": 3,
+     "keyword_last": 6,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "2": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0415,
+      0.0902
+     ],
+     "delta": 0.0662,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1662,
+      -0.0749
+     ],
+     "delta": -0.1198,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     534,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 11,
+     "intact": 3,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "3": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0449,
+      0.0898
+     ],
+     "delta": 0.067,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1557,
+      -0.0763
+     ],
+     "delta": -0.1168,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     579,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 4,
+     "deranged_of_4x": 12,
+     "intact": 3,
+     "keyword_last": 5,
+     "no_message": 3,
+     "rows": 8
+    }
+   },
+   "4": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0543,
+      0.1048
+     ],
+     "delta": 0.0793,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1916,
+      -0.1033
+     ],
+     "delta": -0.1497,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     532,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 10,
+     "deranged_of_4x": 22,
+     "intact": 6,
+     "keyword_last": 15,
+     "no_message": 6,
+     "rows": 20
+    }
+   }
+  },
+  "held_out_concepts|final_token|S21|T0|rank_full": {
+   "0": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.1287,
+      0.2017
+     ],
+     "delta": 0.1643,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.0689,
+      0.021
+     ],
+     "delta": -0.024,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     490,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 6,
+     "deranged_of_4x": 11,
+     "intact": 7,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 12
+    }
+   },
+   "1": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0797,
+      0.137
+     ],
+     "delta": 0.1078,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1317,
+      -0.0509
+     ],
+     "delta": -0.0913,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     543,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 11,
+     "intact": 6,
+     "keyword_last": 6,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "2": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0936,
+      0.1635
+     ],
+     "delta": 0.1291,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1078,
+      -0.0165
+     ],
+     "delta": -0.0614,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     495,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 10,
+     "intact": 7,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "3": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0707,
+      0.1321
+     ],
+     "delta": 0.1014,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1243,
+      -0.0344
+     ],
+     "delta": -0.0793,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     540,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 4,
+     "deranged_of_4x": 10,
+     "intact": 3,
+     "keyword_last": 5,
+     "no_message": 3,
+     "rows": 8
+    }
+   },
+   "4": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.146,
+      0.2186
+     ],
+     "delta": 0.1823,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1018,
+      0.0
+     ],
+     "delta": -0.0509,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     449,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 10,
+     "deranged_of_4x": 21,
+     "intact": 10,
+     "keyword_last": 15,
+     "no_message": 6,
+     "rows": 20
+    }
+   }
+  },
+  "held_out_concepts|final_token|S21|Tembed|rank_full": {
+   "0": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.113,
+      0.1882
+     ],
+     "delta": 0.1504,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.0719,
+      0.0195
+     ],
+     "delta": -0.0269,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     511,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 6,
+     "deranged_of_4x": 11,
+     "intact": 6,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 12
+    }
+   },
+   "1": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.0984,
+      0.1647
+     ],
+     "delta": 0.131,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.1168,
+      -0.0254
+     ],
+     "delta": -0.0719,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     537,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 13,
+     "intact": 6,
+     "keyword_last": 6,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "2": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.1201,
+      0.189
+     ],
+     "delta": 0.1538,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.0868,
+      0.0075
+     ],
+     "delta": -0.0389,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     514,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 7,
+     "deranged_of_4x": 10,
+     "intact": 6,
+     "keyword_last": 9,
+     "no_message": 3,
+     "rows": 14
+    }
+   },
+   "3": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.1003,
+      0.1635
+     ],
+     "delta": 0.1302,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.0958,
+      -0.003
+     ],
+     "delta": -0.0509,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     549,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 4,
+     "deranged_of_4x": 11,
+     "intact": 3,
+     "keyword_last": 5,
+     "no_message": 3,
+     "rows": 8
+    }
+   },
+   "4": {
+    "intact_minus_deranged": {
+     "ci95": [
+      0.1437,
+      0.2167
+     ],
+     "delta": 0.18,
+     "n_clusters": 167
+    },
+    "intact_minus_keyword_last": {
+     "ci95": [
+      -0.0988,
+      -0.003
+     ],
+     "delta": -0.0509,
+     "n_clusters": 167
+    },
+    "intact_predicted_A": [
+     466,
+     668
+    ],
+    "zero_overlap": {
+     "concepts": 10,
+     "deranged_of_4x": 21,
+     "intact": 12,
+     "keyword_last": 15,
+     "no_message": 6,
+     "rows": 20
+    }
+   }
+  }
+ },
+ "control_predicted_A": {
+  "description_text": {
+   "0": [
+    178,
+    668
+   ],
+   "1": [
+    195,
+    668
+   ],
+   "2": [
+    179,
+    668
+   ],
+   "3": [
+    184,
+    668
+   ],
+   "4": [
+    175,
+    668
+   ]
+  },
+  "keyword_last": {
+   "0": [
+    469,
+    668
+   ],
+   "1": [
+    469,
+    668
+   ],
+   "2": [
+    447,
+    668
+   ],
+   "3": [
+    484,
+    668
+   ],
+   "4": [
+    406,
+    668
+   ]
+  },
+  "no_message": {
+   "0": [
+    649,
+    668
+   ],
+   "1": [
+    653,
+    668
+   ],
+   "2": [
+    610,
+    668
+   ],
+   "3": [
+    664,
+    668
+   ],
+   "4": [
+    588,
+    668
+   ]
+  }
+ },
+ "note": "Accuracy differences paired by concept, same rows and candidates. deranged_of_4x counts correct answers over the four derangements (total 4 x rows).",
+ "source": {
+  "file": "concept_bridge-full6-described-rows-20261220.jsonl.gz",
+  "sha256": "5443dcb38bd044bdb63317208bf114079f8c5f02059c52ee5270f9fd8116e500"
+ }
+}
