@@ -41,8 +41,9 @@ SITE_DEFINITIONS = {
     "corresponding unknown tokens in the filler carrier.",
 }
 READING_NOTES = [
-    "0.25 is the floor imposed by label rotation for a receiver strongly preferring A. "
-    "Carrier accuracy and label preferences are measured on each seed.",
+    "0.25 is the floor set by label rotation for a receiver that prefers any single label; "
+    "do not assume that label is A. The no-message label counts, modal label and its share "
+    "are recorded per seed and query; in compose_bridge_full the modal label was B.",
     "Compare intact with deranged and no_message (carrier) in accuracy and correct-label "
     "mean log probability conditional on A-D. Resample ordered pairs, keeping both queries "
     "and all contexts together. Seeds share source states and are not replications.",
@@ -67,6 +68,11 @@ OUTCOME_GUIDE = {
     "presence_high_binding_near_half": "Consistent with a bag of colours.",
     "seen_high_held_out_low": "Consistent with a conjunctive, non-factorised code.",
     "both_low": "Bindings are not transmitted by this ridge map at this block with this graft.",
+    "object_indexed": "End or second-colour intact high on reversed rows of held-out pairs, "
+    "with two_slot_positional low there: an object-indexed colour code is linearly decodable "
+    "from that sender state.",
+    "positional_only": "High on forward rows, low on reversed rows with high other_present_rate: "
+    "a positional (order) code.",
 }
 
 
@@ -82,10 +88,21 @@ class Config:
     batch_size: int = 88
     device: str = "cuda"
     smoke: bool = False
+    game_alphas: tuple[float, ...] = ridge.GAME_ALPHAS
+    noun_orders: str = "fixed"
+    receiver_blocks: tuple[int, ...] | None = None
+
+    @property
+    def base_contexts(self):
+        return 4 if self.smoke else 16
 
     @property
     def contexts(self):
-        return 4 if self.smoke else 16
+        return self.base_contexts * (2 if self.noun_orders == "both" else 1)
+
+    @property
+    def sources(self):
+        return (*SOURCES, "two_slot_positional") if self.noun_orders == "both" else SOURCES
 
     @property
     def sender_layers(self):
@@ -93,9 +110,20 @@ class Config:
 
     @property
     def target_layers(self):
+        if self.receiver_blocks is not None:
+            return self.receiver_blocks
         return (0,) if self.smoke else (0, 2)
 
     def validate(self):
+        ridge.validate_game_alphas(self.game_alphas)
+        if self.noun_orders not in ("fixed", "both"):
+            raise ValueError("Expected noun_orders fixed or both")
+        if self.receiver_blocks is not None and (
+            0 not in self.receiver_blocks
+            or min(self.receiver_blocks) < 0
+            or len(set(self.receiver_blocks)) != len(self.receiver_blocks)
+        ):
+            raise ValueError("Expected distinct nonnegative receiver blocks including block 0")
         if not self.seeds or min(self.seeds) < 0 or len(set(self.seeds)) != len(self.seeds):
             raise ValueError("Expected distinct nonnegative seeds")
         if self.batch_size < 1:
@@ -106,16 +134,37 @@ class Config:
             raise ValueError("Expected pinned 40-hex sender and receiver revisions")
 
 
-def profiles(n_contexts):
+def profiles(n_contexts, *, base_contexts=None):
     result = []
+    base_contexts = n_contexts if base_contexts is None else base_contexts
     for a, b in PAIRS:
         for ctx in range(n_contexts):
-            nouns = twoobj.OBJECT_PAIRS[ctx % 4]
-            template = (ctx // 4 + ctx % 4) % 4
+            base = ctx % base_contexts
+            nouns = twoobj.OBJECT_PAIRS[base % 4]
+            template = (base // 4 + base % 4) % 4
             result.append(
                 twoobj.Profile(len(result), ctx, nouns, template, (COLOURS[a], COLOURS[b]))
             )
     return result
+
+
+def sender_order(profile, config):
+    if config.noun_orders == "both" and profile.group >= config.base_contexts:
+        return "reversed"
+    return "forward"
+
+
+def sender_view(profile, config):
+    if sender_order(profile, config) == "reversed":
+        return replace(profile, nouns=profile.nouns[::-1], colours=profile.colours[::-1])
+    return profile
+
+
+def sender_query(row, config):
+    profile = sender_view(row.profile, config)
+    if profile is row.profile:
+        return row
+    return replace(row, profile=profile, object_index=1 - row.object_index)
 
 
 def queries(items, seed):
@@ -146,14 +195,26 @@ def splits(config, seed):
             train, test, contexts, contexts, tuple(part for part in offsets if part != test)
         )
     n = 2 if config.smoke else 4
-    train_contexts = contexts[:-n]
+    base_contexts = tuple(range(config.base_contexts))
+    train_base = base_contexts[:-n]
+
+    def expand(base):
+        return tuple(
+            order * config.base_contexts + ctx
+            for order in range(config.contexts // config.base_contexts)
+            for ctx in base
+        )
+
     result["seen_pairs", 0] = ridge.Split(
         pairs,
         pairs,
-        train_contexts,
-        contexts[-n:],
+        expand(train_base),
+        expand(base_contexts[-n:]),
         (),
-        ridge.name_folds(train_contexts, rng, min(len(train_contexts), ridge.INNER_FOLDS)),
+        tuple(
+            expand(part)
+            for part in ridge.name_folds(train_base, rng, min(len(train_base), ridge.INNER_FOLDS))
+        ),
     )
     return result
 
@@ -180,6 +241,12 @@ def axes(config, key, split):
             raise RuntimeError("Inner folds must partition training pairs by offset")
     elif inner.inner_validation_names or not all(inner.inner_validation_templates):
         raise RuntimeError("Inner folds must partition training contexts")
+    elif config.noun_orders == "both" and any(
+        {c for c in part if c < config.base_contexts}
+        != {c - config.base_contexts for c in part if c >= config.base_contexts}
+        for part in inner.inner_validation_templates
+    ):
+        raise RuntimeError("Inner folds must keep both orders of each base context together")
     return list(ridge.inner_partitions(inner))
 
 
@@ -208,14 +275,17 @@ def planned_forwards(config):
     b = config.batch_size
     n = config.contexts
     # Sender prefix capture, four receiver text variants (full also captures
-    # native states), then one two-position native graft per receiver block.
-    controls = ceil(30 * n / b) + (4 + len(config.target_layers)) * ceil(60 * n / b)
+    # native states), one two-position native graft per receiver block, and
+    # one sender-order text control when testing both orders.
+    controls = ceil(30 * n / b) + (
+        4 + len(config.target_layers) + int(config.noun_orders == "both")
+    ) * ceil(60 * n / b)
     per_fold = {}
     for key, split in splits(config, 0).items():
         inner = sum(ceil(2 * len(v) * len(c) / b) for _, _, v, c in axes(config, key, split))
         outer = ceil(2 * len(split.test_names) * len(split.test_templates) / b)
-        per_fold[key] = len(ridge.GAME_ALPHAS) * inner + len(CONDITIONS) * outer
-    cells = len(SOURCES) * len(config.sender_layers) * len(config.target_layers)
+        per_fold[key] = len(config.game_alphas) * inner + len(CONDITIONS) * outer
+    cells = len(config.sources) * len(config.sender_layers) * len(config.target_layers)
     per_cell = sum(per_fold.values())
     self_control = ceil(2 * 30 * len(splits(config, 0)["seen_pairs", 0].test_templates) / b)
     per_seed = controls + self_control + cells * per_cell
@@ -322,6 +392,7 @@ def metrics(logits, rows, baseline=None):
     result = dict(
         total=len(rows),
         accuracy=shared["accuracy"],
+        correct=int(correct.sum()),
         mean_logp_correct=shared["logp_correct"],
         predicted_labels=counts,
         predicted_label_distribution={label: n / len(rows) for label, n in counts.items()},
@@ -332,6 +403,7 @@ def metrics(logits, rows, baseline=None):
         presence=float(present.double().mean()),
         binding=float(correct.sum() / present.sum()) if present.any() else None,
         other_present_rate=float((pred == other).double().mean()),
+        donor_follow_rate=None,
     )
     if baseline is not None:
         for key in ("delta_accuracy_vs_no_message", "delta_logp_vs_no_message"):
@@ -339,7 +411,14 @@ def metrics(logits, rows, baseline=None):
     return result
 
 
-def summary(logits, rows, baseline):
+def order_indices(config, rows):
+    groups = defaultdict(list)
+    for i, row in enumerate(rows):
+        groups[sender_order(row.profile, config)].append(i)
+    return groups
+
+
+def summary(logits, rows, baseline, *, config=None):
     result = metrics(logits, rows, baseline)
     result["per_query"] = []
     for obj in range(2):
@@ -347,6 +426,11 @@ def summary(logits, rows, baseline):
         query_report = metrics(logits[indices], [rows[i] for i in indices], baseline[indices])
         query_report["object_index"] = obj
         result["per_query"].append(query_report)
+    if config is not None:
+        result["by_sender_order"] = {
+            order: summary(logits[idx], [rows[i] for i in idx], baseline[idx])
+            for order, idx in order_indices(config, rows).items()
+        }
     return result
 
 
@@ -411,7 +495,7 @@ def paired_summary(intact, control, rows):
     return result
 
 
-def donor_follow(report, logits, rows, mapping, items, *, swapped=False):
+def donor_follow(report, logits, rows, mapping, items, *, swapped=False, config=None):
     choices = logits.argmax(-1).tolist()
     hits = [
         row.candidates[pred] == items[mapping[row.profile.id]].colours[row.object_index]
@@ -427,20 +511,34 @@ def donor_follow(report, logits, rows, mapping, items, *, swapped=False):
         summary_row["donor_follow_rate"] = rate
         if swapped:
             summary_row["swapped_follow_rate"] = rate
+    if config is not None:
+        for order, idx in order_indices(config, rows).items():
+            donor_follow(
+                report["by_sender_order"][order],
+                logits[idx],
+                [rows[i] for i in idx],
+                mapping,
+                items,
+                swapped=swapped,
+            )
 
 
-def write_rows(output, metadata, condition, logits, rows, donor_ids=None, items=None):
+def write_rows(output, metadata, condition, logits, rows, donor_ids=None, items=None, *, config):
     predicted, hits, lp = ridge.row_metrics(logits, rows)
     for i, (row, pred, hit, prob) in enumerate(
         zip(rows, predicted.tolist(), hits.tolist(), lp.tolist(), strict=True)
     ):
         p = row.profile
+        sender_nouns = sender_view(p, config).nouns
         record = dict(
             **metadata,
             condition=condition,
             profile_id=p.id,
             context=p.group,
             nouns=p.nouns,
+            sender_order=sender_order(p, config),
+            sender_nouns=sender_nouns,
+            receiver_nouns=sender_nouns if condition == "full_text_sender_order" else p.nouns,
             template=p.template,
             ordered_pair=p.colours,
             object_index=row.object_index,
@@ -463,23 +561,50 @@ def write_rows(output, metadata, condition, logits, rows, donor_ids=None, items=
 
 def block_preflight(checks):
     for name, report in checks.items():
-        for q in report["per_query"]:
+        if name == "no_message":
+            for stats in (report, *report.get("by_sender_order", {}).values()):
+                for q in (stats, *stats["per_query"]):
+                    if "predicted_labels" not in q:
+                        continue
+                    counts = q["predicted_labels"]
+                    modal = max(LABELS, key=lambda label: counts.get(label, 0))
+                    q["label_A_share_at_least_0_75"] = counts.get("A", 0) / q["total"] >= 0.75
+                    q["modal_label"] = modal
+                    q["modal_label_tied"] = sum(
+                        counts.get(label, 0) == counts.get(modal, 0) for label in LABELS
+                    ) > 1
+                    q["modal_label_share"] = counts.get(modal, 0) / q["total"]
+        control = (
+            report["by_sender_order"]["reversed"] if name == "full_text_sender_order" else report
+        )
+        for q in control["per_query"]:
             if name == "no_message":
-                q["label_A_share_at_least_0_75"] = q["predicted_labels"]["A"] / q["total"] >= 0.75
                 if not 0.20 <= q["accuracy"] <= 0.30:
                     raise RuntimeError("Blocking carrier known-bad failed")
-            elif name.startswith("native") or name == "full_text":
+            elif name.startswith("native") or name in ("full_text", "full_text_sender_order"):
                 if q["accuracy"] < twoobj.CONTROL_THRESHOLD:
                     raise RuntimeError(f"Blocking {name} known-good failed")
 
 
 def preflight(config, receiver, sender, rows, tokens, output, report):
     x, y, scores = defaultdict(list), defaultdict(list), defaultdict(list)
-    audit_rows = [{"profile_id": r.profile.id, "object_index": r.object_index} for r in rows[:6:2]]
+    samples = rows[:6:2]
+    if config.noun_orders == "both":
+        start = 2 * config.base_contexts
+        samples += rows[start : start + 6 : 2]
+    audit_rows = [
+        dict(
+            profile_id=r.profile.id,
+            object_index=r.object_index,
+            sender_order=sender_order(r.profile, config),
+        )
+        for r in samples
+    ]
     for start in range(0, len(rows) // 2, config.batch_size):
         group = rows[2 * start : 2 * (start + config.batch_size) : 2]
-        source = prepared(sender, group, (True, True), tokens[0], prefix=True)
-        for i, row in enumerate(rows[:6:2]):
+        views = [sender_query(row, config) for row in group]
+        source = prepared(sender, views, (True, True), tokens[0], prefix=True)
+        for i, row in enumerate(samples):
             offset = row.profile.id - start
             if 0 <= offset < len(group):
                 audit_rows[i]["sender"] = audit(sender, source, offset)
@@ -496,6 +621,10 @@ def preflight(config, receiver, sender, rows, tokens, output, report):
             receiver, source, dict.fromkeys(twoobj.SLOTS, config.target_layers)
         )
         scores["full_text"].append(result.label_logits.cpu())
+        if config.noun_orders == "both":
+            views = [sender_query(row, config) for row in group]
+            ordered = prepared(receiver, views, (True, True), tokens[1])
+            scores["full_text_sender_order"].append(ordered.batch.run().label_logits.cpu())
         for layer in config.target_layers:
             y[layer].append(torch.cat([states[s, layer] for s in twoobj.SLOTS], dim=1))
         for name, visible in zip(names[1:], twoobj.TEXT_SLOTS[1:], strict=True):
@@ -503,8 +632,8 @@ def preflight(config, receiver, sender, rows, tokens, output, report):
             twoobj.verify_variant(source, variant, visible)
             scores[name].append(variant.batch.run().label_logits.cpu())
             if name == "no_message":
-                for j, entry in enumerate(audit_rows):
-                    i = 2 * j - start
+                for entry in audit_rows:
+                    i = 2 * entry["profile_id"] - start
                     if not 0 <= i < len(group):
                         continue
                     entry.update(
@@ -524,10 +653,12 @@ def preflight(config, receiver, sender, rows, tokens, output, report):
     scores = {name: torch.cat(parts) for name, parts in scores.items()}
     report.update(
         site_audit=audit_rows,
-        controls={k: summary(v, rows, scores["no_message"]) for k, v in scores.items()},
+        controls={
+            k: summary(v, rows, scores["no_message"], config=config) for k, v in scores.items()
+        },
     )
     for name, logits in scores.items():
-        write_rows(output, dict(seed=report["seed"]), name, logits, rows)
+        write_rows(output, dict(seed=report["seed"]), name, logits, rows, config=config)
     block_preflight(report["controls"])
     return {k: torch.cat(v) for k, v in x.items()}, targets, scores["no_message"]
 
@@ -563,14 +694,24 @@ def score(receiver, game, layer, vectors):
     return torch.cat(parts)
 
 
-def components(source, layer, bank, y):
-    if source == "two_slot":
-        return list(zip((bank[s, layer] for s in twoobj.SLOTS), y.chunk(2, dim=1), strict=True))
+def components(source, layer, bank, y, config=None):
+    if source in ("two_slot", "two_slot_positional"):
+        first, second = (bank[s, layer] for s in twoobj.SLOTS)
+        if source == "two_slot" and config is not None and config.noun_orders == "both":
+            reversed_rows = (
+                torch.arange(len(first), device=first.device) % config.contexts
+                >= config.base_contexts
+            )[:, None]
+            first, second = (
+                torch.where(reversed_rows, second, first),
+                torch.where(reversed_rows, first, second),
+            )
+        return list(zip((first, second), y.chunk(2, dim=1), strict=True))
     key = {END: "delimiter", SECOND: "second"}[source]
     return [(bank[key, layer], y)]
 
 
-def ridge_path(x, y, train, valid):
+def ridge_path(x, y, train, valid, game_alphas=ridge.GAME_ALPHAS):
     """Dual ridge path in prediction space, avoiding one dense map per alpha."""
     a, b = x[train].double(), y[train].double()
     scale = ridge.lambda_scale(a)
@@ -581,17 +722,17 @@ def ridge_path(x, y, train, valid):
     right = basis.T @ (b - ym)
     return [
         ((left / (eigen.clamp_min(0) + alpha * scale)) @ right + ym).to(y.dtype)
-        for alpha in ridge.GAME_ALPHAS
+        for alpha in game_alphas
     ]
 
 
-def select_game_lambda(receiver, parts, layer, inner_games):
+def select_game_lambda(receiver, parts, layer, inner_games, game_alphas=ridge.GAME_ALPHAS):
     """T3 adapter of ridge.select_game_lambda with a two-position inner game."""
-    logp = np.zeros(len(ridge.GAME_ALPHAS))
+    logp = np.zeros(len(game_alphas))
     error = np.zeros_like(logp)
     count = 0
     for train, validation in inner_games:
-        paths = [ridge_path(x, y, train, validation.ids) for x, y in parts]
+        paths = [ridge_path(x, y, train, validation.ids, game_alphas) for x, y in parts]
         truth = torch.cat([y[validation.ids] for _, y in parts], dim=1).double()
         centre = torch.cat([y[train].double().mean(0) for _, y in parts])
         denominator = float((truth - centre).square().sum())
@@ -607,9 +748,9 @@ def select_game_lambda(receiver, parts, layer, inner_games):
     def selection(values, maximize):
         i = int(values.argmax() if maximize else values.argmin())
         return dict(
-            alpha=ridge.GAME_ALPHAS[i],
+            alpha=game_alphas[i],
             grid_edge=i in (0, len(values) - 1),
-            **ridge.criterion_report(ridge.GAME_ALPHAS, values.tolist(), maximize=maximize),
+            **ridge.criterion_report(game_alphas, values.tolist(), maximize=maximize),
         )
 
     return dict(
@@ -666,8 +807,9 @@ def measure_cell(
     rl,
     report,
     output,
+    config,
 ):
-    parts = components(source, sl, bank, targets[rl])
+    parts = components(source, sl, bank, targets[rl], config)
     results = {}
     metadata = dict(seed=report["seed"], source=source, sender_block=sl, receiver_block=rl)
     for regime in sorted({key[0] for key in games}, reverse=True):
@@ -677,7 +819,7 @@ def measure_cell(
         for (name, f), (train, inner, outer) in games.items():
             if name != regime:
                 continue
-            selection = select_game_lambda(receiver, parts, rl, inner)
+            selection = select_game_lambda(receiver, parts, rl, inner, config.game_alphas)
             vectors, penalties = fit_predict(parts, train, selection["game"]["alpha"])
             selections.append(dict(fold=f, penalties=penalties, **selection))
             ids = outer.ids.tolist()
@@ -693,6 +835,7 @@ def measure_cell(
                     outer.rows,
                     [i for i in donor_ids for _ in range(2)],
                     items,
+                    config=config,
                 )
             pool["no_message"].append(baseline[[2 * i + o for i in ids for o in range(2)]])
             if regime == "held_out_pairs":
@@ -700,8 +843,10 @@ def measure_cell(
                 swap_strata[status].extend(range(len(all_rows), len(all_rows) + len(outer.rows)))
             all_rows.extend(outer.rows)
         pool = {k: torch.cat(v) for k, v in pool.items()}
-        conditions = {k: summary(v, all_rows, pool["no_message"]) for k, v in pool.items()}
-        for condition in CONDITIONS[1:]:
+        conditions = {
+            k: summary(v, all_rows, pool["no_message"], config=config) for k, v in pool.items()
+        }
+        for condition in CONDITIONS:
             donor_follow(
                 conditions[condition],
                 pool[condition],
@@ -709,6 +854,7 @@ def measure_cell(
                 donors[condition],
                 items,
                 swapped=condition == "swapped",
+                config=config,
             )
             if condition.startswith("single_change") and regime == "held_out_pairs":
                 conditions[condition]["donor_fit_status"] = "in_sample"
@@ -716,20 +862,38 @@ def measure_cell(
             strata = {}
             for status, idx in swap_strata.items():
                 rows = [all_rows[i] for i in idx]
-                report_swaps = summary(pool["swapped"][idx], rows, pool["no_message"][idx])
+                report_swaps = summary(
+                    pool["swapped"][idx], rows, pool["no_message"][idx], config=config
+                )
                 donor_follow(
-                    report_swaps, pool["swapped"][idx], rows, donors["swapped"], items, swapped=True
+                    report_swaps,
+                    pool["swapped"][idx],
+                    rows,
+                    donors["swapped"],
+                    items,
+                    swapped=True,
+                    config=config,
                 )
                 report_swaps["n_pairs"] = len({r.profile.colours for r in rows})
                 strata[status] = report_swaps
             conditions["swapped"]["by_donor_fit_status"] = strata
+        comparisons = {
+            "intact_minus_" + k: paired_summary(pool["intact"], pool[k], all_rows)
+            for k in ("deranged", "no_message")
+        }
+        comparisons["by_sender_order"] = {
+            order: {
+                "intact_minus_" + k: paired_summary(
+                    pool["intact"][idx], pool[k][idx], [all_rows[i] for i in idx]
+                )
+                for k in ("deranged", "no_message")
+            }
+            for order, idx in order_indices(config, all_rows).items()
+        }
         results[regime] = dict(
             conditions=conditions,
             selections=selections,
-            paired={
-                "intact_minus_" + k: paired_summary(pool["intact"], pool[k], all_rows)
-                for k in ("deranged", "no_message")
-            },
+            paired=comparisons,
         )
     return dict(**metadata, regimes=results)
 
@@ -751,7 +915,7 @@ def require_new_outputs(config):
             raise FileExistsError(path)
 
 
-def receiver_control(receiver, targets, train, outer, baseline, output, seed):
+def receiver_control(receiver, targets, train, outer, baseline, output, seed, config):
     slots = targets.chunk(2, dim=1)
     vectors, _ = fit_predict([(slot, slot) for slot in slots], train, min(ridge.GAME_ALPHAS))
     logits = score(receiver, outer, 0, vectors[outer.ids])
@@ -761,9 +925,10 @@ def receiver_control(receiver, targets, train, outer, baseline, output, seed):
         "receiver_to_receiver",
         logits,
         outer.rows,
+        config=config,
     )
     idx = [2 * row.profile.id + row.object_index for row in outer.rows]
-    report = summary(logits, outer.rows, baseline[idx])
+    report = summary(logits, outer.rows, baseline[idx], config=config)
     report["alpha"] = min(ridge.GAME_ALPHAS)
     return report
 
@@ -780,6 +945,8 @@ def run_compose_bridge(config, receiver, sender):
     result = dict(
         complete=False,
         config=asdict(config),
+        game_alpha_grid=config.game_alphas,
+        noun_orders=config.noun_orders,
         planned_forwards=plan,
         site_definitions=SITE_DEFINITIONS,
         reading_notes=READING_NOTES,
@@ -799,7 +966,7 @@ def run_compose_bridge(config, receiver, sender):
         ),
         per_seed=[],
     )
-    items = profiles(config.contexts)
+    items = profiles(config.contexts, base_contexts=config.base_contexts)
     tokens = token_ids(sender), token_ids(receiver)
     count = 0
 
@@ -827,6 +994,7 @@ def run_compose_bridge(config, receiver, sender):
                 seed=seed,
                 complete=False,
                 cells=[],
+                planned_forwards=plan["per_seed"],
                 splits=[
                     dict(regime=k, fold=f, **asdict(s))
                     for (k, f), s in splits(config, seed).items()
@@ -860,7 +1028,7 @@ def run_compose_bridge(config, receiver, sender):
                     if phase == "receiver":
                         train, _, outer = games["seen_pairs", 0]
                         control = receiver_control(
-                            receiver, targets[0], train, outer, baseline, output, seed
+                            receiver, targets[0], train, outer, baseline, output, seed, config
                         )
                         report["controls"]["receiver_to_receiver"] = control
                         verify(count - start, plan["receiver_to_receiver"])
@@ -868,7 +1036,7 @@ def run_compose_bridge(config, receiver, sender):
                             raise RuntimeError("Blocking receiver_to_receiver known-good failed")
                         continue
                     donors = donor_maps(config, seed)
-                    cells = product(SOURCES, config.sender_layers, config.target_layers)
+                    cells = product(config.sources, config.sender_layers, config.target_layers)
                     for source, sl, rl in cells:
                         first = (source, sl, rl) == ("two_slot", 11, 0)
                         if phase == "seen" and not first:
@@ -889,6 +1057,7 @@ def run_compose_bridge(config, receiver, sender):
                             rl,
                             report,
                             output,
+                            config,
                         )
                         if first and phase == "matrix":
                             report["cells"][0]["regimes"].update(cell["regimes"])
@@ -935,8 +1104,14 @@ def parse_args(argv=None):
     parser.add_argument("--seeds", type=int, nargs="+")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--game-alphas", type=float, nargs="+", default=ridge.GAME_ALPHAS)
+    parser.add_argument("--noun-orders", choices=("fixed", "both"), default="fixed")
+    parser.add_argument("--receiver-blocks", type=int, nargs="+")
     args = vars(parser.parse_args(argv))
     args["seeds"] = tuple(args["seeds"] or ((0,) if args["smoke"] else range(5)))
+    args["game_alphas"] = tuple(sorted(args["game_alphas"]))
+    if args["receiver_blocks"] is not None:
+        args["receiver_blocks"] = tuple(args["receiver_blocks"])
     config = Config(**args)
     config.validate()
     return config
