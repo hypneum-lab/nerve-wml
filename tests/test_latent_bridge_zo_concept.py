@@ -964,7 +964,16 @@ def test_category_holdout_complete(tmp_path):
         assert all(len(kinds(names)) == 4 for names in split.inner_validation_names)
     result = cb.run_concept_bridge(c, r, s, ds)
     assert result["complete"]
-    assert result["outcome_guide_held_out_categories"] == cb.HELD_OUT_CATEGORY_GUIDE
+    assert result["outcome_guide_held_out_categories"] == (
+    "Compare intact with span_oracle, mean_only, no_message, identity_bridge and literal_exemplar. "
+    "span_oracle near no_message: the map class cannot express an unseen category and a null says "
+    "nothing about the sender. span_oracle high, intact low: the failure lies in the sender state "
+    "or the linear read-out. Deranged donors are always among the candidates and are expected "
+    "below 0.25 under transmission."
+    " Read span_oracle together with span_rank: when the rank is a large share of the target "
+    "width, a high span_oracle does not show that a ridge map can express the unseen category; "
+    "the embed target has rank at most the number of training categories minus one."
+    )
     assert result["batched_forwards"] == result["planned_batched_forwards"]["total"] == 838
     assert result["batched_forwards"] == r.model.calls + s.model.calls
     section = result["per_seed"][0]["regimes"]["held_out_categories"]
@@ -1229,3 +1238,85 @@ def test_new_forward_budgets(task, smoke, expected):
                   for split in cb.splits(ds, seed, c)["lexical_clean"]]
         assert len(groups) == 45
         assert len({n for group in groups for n in group}) == 180
+
+
+def test_covering_pair_histogram():
+    counts = [sum(any(a in g and b in g for g in partition) for partition in cb.COVERING)
+              for a in range(12) for b in range(a + 1, 12)]
+    assert {n: counts.count(n) for n in set(counts)} == {1: 48, 2: 12, 3: 6}
+
+
+def test_covering_lexicon_pipeline(tmp_path):
+    c, ds, r, s = fixture(tmp_path, "category", new_regimes=True)
+    c = replace(c, category_holdout=True, category_folds="covering", lexicon_size=4,
+                regimes=("held_out_categories",), game_alphas=(0.01, 1.0))
+    for i, (_, token) in enumerate(cb.select_lexicon(r.tokenizer, 4, ds)["entries"]):
+        for backend in (s, r):
+            backend.model.embedding.weight[token, i] = 1.0
+    result = cb.run_concept_bridge(c, r, s, ds)
+    assert result["batched_forwards"] == result["planned_batched_forwards"]["total"]
+    section = result["per_seed"][0]["regimes"]["held_out_categories"]
+    assert "identity_oracle/embed" in section["controls"]
+    for cell in section["cells"]:
+        assert "lexicon_bridge_deranged" in cell["conditions"]
+        assert all("edge_saturated" in fit["lexicon_game"] for fit in cell["fits"])
+
+
+def test_keyword_paraphrase_pipeline(tmp_path):
+    c, ds, r, s = fixture(tmp_path, "described", new_regimes=True)
+    c = replace(c, lexical_folds=1, lexical_paraphrase=True, keyword_baseline=True,
+                regimes=("seen_descriptions", "lexical_clean", "lexical_paraphrase"),
+                sites=("description_last_token",), keyword_words=cb.WORDS,
+                game_alphas=(1.0,), keyword_alphas=(0.01, 1.0))
+    # Repeated cues give three content tokens without changing the root exclusion.
+    ds = replace(ds, items=tuple(replace(item, sources=tuple(
+        " ".join([src.split()[-1]] * 3) for src in item.sources)) for item in ds.items))
+    result = cb.run_concept_bridge(c, r, s, ds)
+    assert result["batched_forwards"] == result["planned_batched_forwards"]["total"]
+    regimes = result["per_seed"][0]["regimes"]
+    assert "keyword_test_max" in regimes["lexical_clean"]["cells"][0]["conditions"]
+    cell = regimes["lexical_paraphrase"]["cells"][0]
+    assert cell["zero_overlap_only"]["fitted_variant"]["n"] == 16
+    assert cell["paired"]["paraphrase_minus_clean"]["n_clusters"] == 4
+
+
+@pytest.mark.parametrize(("task", "smoke", "expected"), [
+    ("described", False, 115236), ("described", True, 16548),
+    ("category", False, 59166), ("category", True, 4638),
+])
+def test_part_three_plans(task, smoke, expected):
+    options = ["--task", task, "--receiver", "r", "--sender", "s", "--receiver-rev", "0"*40,
+               "--sender-rev", "1"*40, "--out", "out", "--rows-out", "rows", "--seeds",
+               "0", "1", "2", "3", "4", "--game-alphas", ".001", ".01", ".1", "1", "10", "100"]
+    if task == "described":
+        options += ["--sender-layers", "21", "--lexical-folds", "9", "--keyword-baseline",
+                    "--keyword-alphas", *(str(10.0**i) for i in range(-6, 5)), "--keyword-words",
+                    *cb.WORDS, "--lexical-paraphrase", "--regimes", "seen_descriptions",
+                    "lexical_clean", "lexical_paraphrase", "--sites", "description_last_token"]
+    else:
+        options += ["--category-holdout", "--category-folds", "covering", "--lexicon-size",
+                    "256" if smoke else "2048"]
+    c = cb.parse_args(options + (["--smoke"] if smoke else []))
+    backend = SimpleNamespace(tokenizer=PlanningTokenizer())
+    ds = cb.token_filter(c, cb.dataset(c), backend, backend, {})
+    assert cb.planned_forwards(c, ds, cb.keyword_list(ds, backend.tokenizer),
+                               len(ds.items))["total"] == expected
+
+
+def test_lexical_group_allocation_errors(tmp_path):
+    c, _, _, _ = fixture(tmp_path, "described")
+    c = replace(c, lexical_folds=1, lexical_seed_count=2, seeds=(0, 2))
+    with pytest.raises(ValueError, match="duplicated"):
+        cb.lexical_group_indices(c, 0, 4)
+    with pytest.raises(ValueError, match="Empty"):
+        cb.lexical_group_indices(replace(c, seeds=(0, 1)), 1, 1)
+
+
+@pytest.mark.parametrize(("values", "saturated"), [
+    ((0.0, -0.009, -2.0), True), ((0.0, -0.01, -2.0), False), ((0.0,), False),
+])
+def test_edge_saturation(values, saturated):
+    record = {"alpha": 1, "lambda_at_grid_edge": True,
+              "inner_criterion_by_alpha": {str(10**i): v for i, v in enumerate(values)}}
+    cb.annotate_edge(record)
+    assert record["edge_saturated"] is saturated
