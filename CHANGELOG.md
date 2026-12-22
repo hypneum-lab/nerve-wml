@@ -11,6 +11,7 @@ All notable changes to `nerve-wml` follow [Keep a Changelog](https://keepachange
   inference"). It sampled with Gumbel noise in every mode. Training mode, the
   default, is unchanged, so existing results and RNG streams are preserved;
   call `.eval()` on the transducer to get deterministic codes.
+  `resize_transducer` keeps the mode of the transducer it resizes.
 
 ### Docs
 

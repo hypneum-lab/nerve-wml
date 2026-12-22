@@ -41,10 +41,12 @@ def test_training_mode_hard_path_still_samples_as_before():
     src = torch.arange(64)
     torch.manual_seed(1)
     out = t.forward(src, hard=True)
+    state = torch.get_rng_state()
     torch.manual_seed(1)
     expected = torch.nn.functional.gumbel_softmax(
         t.logits[src], tau=1.0, hard=True).argmax(dim=-1)
     assert torch.equal(out, expected)
+    assert torch.equal(torch.get_rng_state(), state)
     assert not torch.equal(out, t.logits.argmax(dim=-1))
 
 

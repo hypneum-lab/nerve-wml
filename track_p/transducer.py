@@ -54,9 +54,9 @@ class Transducer(nn.Module):
         downstream consumers can keep gradient flow through the code
         axis (issue #5).
     gumbel_tau
-        Temperature for Gumbel-softmax. Only read when
-        ``gating == GUMBEL_SOFTMAX`` (or when ``forward`` is called with
-        ``hard=False`` explicitly). Low values sharpen toward the hard
+        Temperature for Gumbel-softmax. Read whenever noise is drawn: on the
+        soft path, and on the hard path in training mode. Ignored by the
+        eval-mode argmax. Low values sharpen toward the hard
         argmax; high values smooth toward uniform.
     """
 
@@ -94,8 +94,8 @@ class Transducer(nn.Module):
             ``GUMBEL_SOFTMAX`` → soft distribution path. Pass ``True`` /
             ``False`` explicitly to force one path regardless of gating.
         tau
-            Per-call override of ``self.gumbel_tau``. Only used on the
-            soft path.
+            Per-call override of ``self.gumbel_tau``. Ignored by the
+            eval-mode argmax.
 
         Returns
         -------

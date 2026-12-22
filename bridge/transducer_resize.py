@@ -91,4 +91,5 @@ def resize_transducer(
 
     with torch.no_grad():
         new_t.logits = nn.Parameter(new_logits)
-    return new_t
+    # Eval mode means argmax codes: do not silently go back to sampling.
+    return new_t.train(t.training)
