@@ -7,7 +7,7 @@ different unified-memory budgets.
 
 ## Configuration
 
-- Host: `macm1` (Tailscale `100.112.121.126`).
+- Host: `macm1` (over Tailscale).
 - Python: 3.12.13 (uv-managed venv at `/tmp/bench-venv`; system `python3` is
   3.9.6 without torch).
 - torch: 2.12.0, `torch.backends.mps.is_available() == True`.

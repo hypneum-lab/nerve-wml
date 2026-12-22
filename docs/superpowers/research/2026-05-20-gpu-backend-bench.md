@@ -63,7 +63,7 @@ All three converged to a very similar small loss (training is RNG-sensitive with
 ```bash
 uv run python -m scripts.cknna_backend_bench --device cpu  --out cpu.json
 uv run python -m scripts.cknna_backend_bench --device mps  --out mps.json
-bash scripts/cknna_remote_runner.sh   # rsync + ssh -J electron-server kxkm@10.2.0.237
+KXKM_HOST=<gpu-host> bash scripts/cknna_remote_runner.sh   # rsync + ssh -J electron-server
 ```
 
 Raw JSON: `2026-05-20-gpu-backend-bench-{cpu,mps,cuda}.json`.

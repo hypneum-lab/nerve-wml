@@ -2,12 +2,12 @@
 # Deploy the pinned N10-C clone + venv recipe to KXKM-AI (/ai/saisail only).
 # Reaches KXKM through the electron-server jump; never runs `tailscale switch`.
 # Run from a clone checked out at the commit to pin:
-#   bash kxkm/deploy.sh [--dry-run]
+#   N10C_JUMP=user@jump-host N10C_HOST=user@gpu-host bash kxkm/deploy.sh [--dry-run]
 # NOT to be run without the PI's go (see ../README.md).
 set -euo pipefail
 
-JUMP="${N10C_JUMP:-electron@100.78.191.52}"
-HOST="${N10C_HOST:-electron@10.2.0.237}"
+JUMP="${N10C_JUMP:?set N10C_JUMP=user@jump-host}"
+HOST="${N10C_HOST:?set N10C_HOST=user@gpu-host}"
 BASE="${N10C_BASE:-/ai/saisail/n10c-run}"
 case "$BASE" in /ai/saisail/*) ;; *) echo "BASE must be under /ai/saisail" >&2; exit 2;; esac
 SSH=(ssh -o BatchMode=yes -o ControlPath=none -J "$JUMP" "$HOST")

@@ -56,8 +56,8 @@ def main() -> None:
     if not args.codes.exists():
         raise FileNotFoundError(
             f"{args.codes} not found.\n"
-            f"Generate it first on Tower:\n"
-            f"  ssh clems@192.168.0.120 "
+            f"Generate it first on the training host:\n"
+            f"  ssh <training-host> "
             f"'cd ~/nerve-wml && uv run python scripts/save_codes_for_checks.py'\n"
             f"then scp back the resulting NPZ to tests/golden/."
         )
