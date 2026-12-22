@@ -4,6 +4,14 @@ All notable changes to `nerve-wml` follow [Keep a Changelog](https://keepachange
 
 ## [Unreleased]
 
+### Fixed
+
+- `Transducer` hard path takes the argmax of its logits in eval mode, as the
+  spec and docstring state ("Gumbel-softmax during training, argmax at
+  inference"). It sampled with Gumbel noise in every mode. Training mode, the
+  default, is unchanged, so existing results and RNG streams are preserved;
+  call `.eval()` on the transducer to get deterministic codes.
+
 ### Docs
 
 - **Erratum 2026-11-08 — W2 "12.1 % gap — honest" (catalogue NWML-M2).**
