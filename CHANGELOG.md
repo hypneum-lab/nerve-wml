@@ -6,6 +6,20 @@ All notable changes to `nerve-wml` follow [Keep a Changelog](https://keepachange
 
 ### Docs
 
+- **Erratum 2026-12-22 — four Claim B readings (paper 1, README).**
+  (1) Round-trip 0.99, cross-merge 0.97 and full-protocol 0.924 were read as
+  code information surviving. They are accuracy ratios with a high floor:
+  the input cluster alone gives 0.51-0.60 accuracy depending on the seed
+  (mean 0.555 over 20 seeds, against 0.549 direct). Seed by seed, the
+  continuous path exceeds this floor on 3 seeds of 20; the full discrete
+  protocol on none, and it is below the floor on 17. (2) Test (4c) "structural, not task-gated" is
+  withdrawn: tokens share one distribution and no state is carried, so equal
+  MI at filler steps was expected. (3) Test (9) on EEG rejects independence;
+  it does not establish a general principle. (4) Test (10) "the VQ protocol
+  supplies a shared frontend" is withdrawn: the codes use no shared codebook
+  and the control without VQ reaches 0.949. The measured values are
+  unchanged. Check: `scripts/check_ksg_lower_bound.py`.
+
 - **Erratum 2026-12-22 — "VQ amplifies shared information ~10×" (ADR-0001).**
   Claim as published: the pre-VQ KSG value MI/H ≈ 0.095 shows that argmax
   quantisation manufactures most of the MLP/LIF alignment. What is true: the

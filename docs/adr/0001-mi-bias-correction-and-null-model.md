@@ -153,7 +153,8 @@ than ln 6. The headline still needs a caveat, for this reason and not the withdr
   control with well-separated clusters, KSG recovers ln 6 even with Y multiplied by 10.
 - It covers 3 seeds, one task and d = 16.
 - MI/H ≈ 0.93 alone is not evidence of substrate-independent communication. The round-trip
-  and cross-merge results were not re-examined here.
+  and cross-merge results are accuracy ratios with a high floor: the input cluster alone
+  gives 0.52–0.59 accuracy on the 3 saved seeds, so they do not settle this either.
 
 ### Replacement citation rule
 
