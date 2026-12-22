@@ -13,6 +13,8 @@ Citation : each release is archived on Zenodo (concept DOI [10.5281/zenodo.19656
 
 Research engine that validates a discrete-code communication layer between heterogeneous neural modules (World Model Languages, or WMLs). Modules exchange **neuroletters** over a sparse learned topology, multiplexed on gamma/theta rhythms, and converted between local codebooks by per-edge transducers. The paper draft is at [`papers/paper1/main.tex`](papers/paper1/main.tex); the full spec is at [`docs/superpowers/specs/2026-04-18-nerve-wml-design.md`](docs/superpowers/specs/2026-04-18-nerve-wml-design.md).
 
+**Current state (2026-12-23):** version 1.10.0 in `pyproject.toml`; see the 1.10.0 entry (2026-10-31) and the [Unreleased] section (later fixes and errata) in [`CHANGELOG.md`](CHANGELOG.md). Status blocks marked "Historical snapshot" below are kept as written.
+
 ## 2026-10-25 — Phase 0 "truth" errata (documentation only)
 
 Two dated errata from the Hypneum Lab hypothesis review of 2026-10-24
@@ -146,6 +148,8 @@ Jonckheere wrong test, β-VAE confound, paper/JSON count mismatch).
 | **NH-01 correlated patterns** N = 1 000 (issue #68) | **L1 tag `prereg-nh01-correlated-20261027` (pushed before the run) : confirmé at m ∈ {0, 0.15} ; m = 0.30 : registered C1 confirmed (44.38 [42.56, 46.97], grid-sensitive) but post-analysis assessment non concluant (C3′ undefined on 5/10 seeds) ; C4 gain_increases** (ratio 3.82 → 9.06 → 44.38 (every Hebbian crossing inside loads 0.01–0.02 ; 30–65 under a bracketing reading) ; dreamed α̂_c ≈ 0.61–0.64 at every level while Hebb falls 0.160 → 0.014) | ancestor-based patterns, pairwise overlap m², seeds 100–109, 29 640 cells in 6.4 h ; caveat : C3′ at m = 0.30 is undefined (Hebbian α̂_c below the grid on 5/10 seeds at T = 0.2), so overall confirmation holds at m = 0 and 0.15 only ; [pre-reg](docs/milestones/2026-10-27-nh01-correlated-patterns.md), [results](docs/results/2026-10-27-nh01-correlated.md), artefacts `results/nh01_correlated/` |
 | **NH-01 ReScience C package** (issue #68) | **submission package assembled 2026-10-31, two independent automated review passes integrated (1 blocking statement + 1 numerical error fixed, every number re-derived)** | repo [`rescience-nh01`](https://github.com/hypneum-lab/rescience-nh01) : article (10 pages, 8 refs), verbatim runners at the correlated tag, the three pre-regs, the three result sets + 2026-10-30 provenance re-runs, `review/` ; partial replication (T = 0 retrieval claims of Fachechi–Agliari–Barra 2019) ; [note](docs/results/2026-10-31-nh01-rescience-package.md) ; submission pending PI proofread |
 
+_The paragraph below is a historical snapshot, written on 2026-06-15 for v1.9.0. Its "PyPI publish pending" note is out of date: per the 1.10.0 entry (2026-10-31) of [`CHANGELOG.md`](CHANGELOG.md), 1.9.0 was tagged or recorded there but never released._
+
 Cumulative on master HEAD `60d433d` : **295+ commits**, **v1.9.0** tagged
 (PyPI publish pending), 12 OSF-style pre-registrations across the Hypneum programme,
 7 verdicts shipped on the GTM axis, 5 pre-regs deferred to future
@@ -217,6 +221,8 @@ cited.
 ---
 
 ## Status — v1.8.0 (2026-04-24, on PyPI)
+
+_Historical snapshot, dated 2026-04-24. The current version is given at the top of this file._
 
 Installable via `pip install nerve-wml`. For the real
 `kiki_oniric.axioms` integration (dream-of-kiki bridge), side-install

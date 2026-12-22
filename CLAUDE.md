@@ -11,7 +11,7 @@ Research engine for substrate-agnostic inter-WML nerve protocol. Python 3.12 + u
   `track_w/continual/` sub-package (`ewc.py` — diagonal Fisher EWC,
   `rehearsal.py` — fixed-replay `RehearsalBuffer`) for gate-W continual
   hardening (PR #46)
-- `bridge/` — merge trainer — future plan
+- `bridge/` — merge trainer, `SimNerveAdapter`, dream bridge, LLM advisor
 - `tests/` — unit (L1), info-theoretic (L2), integration (L3), golden (L4)
 
 ## Commands
