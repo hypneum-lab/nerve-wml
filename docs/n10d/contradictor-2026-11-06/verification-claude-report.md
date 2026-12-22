@@ -10,7 +10,7 @@ Note de lecture PR #102 (fusionnée 2026-11-06 06:06 UTC, `master` 5e7a809) : `R
 
 ## 0. Exécutions
 
-**Tests (point 3 du brief).** macM1 (joint via le LAN `192.168.0.176` parce que le chemin Tailscale ne répondait pas, rx 0 ; clé d'hôte vérifiée contre l'entrée connue `macm1.tail78ae15.ts.net`). Clone frais `~/scratch/n10d-verif-0611/nerve-wml`, `git checkout 6e682cc` (= `6e682cc0bb67b14d0854d2eb10242a04e0607d12`), `uv sync --all-extras` (comme `.github/workflows/test.yml:38`), puis `uv run pytest tests/test_n10d_sigma.py tests/test_n10d_skeleton.py -v --no-cov`.
+**Tests (point 3 du brief).** macM1 (joint via le LAN parce que le chemin Tailscale ne répondait pas, rx 0 ; clé d'hôte vérifiée contre l'entrée connue de l'hôte). Clone frais `~/scratch/n10d-verif-0611/nerve-wml`, `git checkout 6e682cc` (= `6e682cc0bb67b14d0854d2eb10242a04e0607d12`), `uv sync --all-extras` (comme `.github/workflows/test.yml:38`), puis `uv run pytest tests/test_n10d_sigma.py tests/test_n10d_skeleton.py -v --no-cov`.
 Résultat : **9 passed in 0.10 s**, exit 0 (Python 3.14.4, pytest 9.0.3, uv 0.11.19). Journal : macM1 `~/scratch/n10d-verif-0611/tests-6e682cc.txt`.
 Note : un premier `uv run python -m pytest` sans `--all-extras` échoue (« No module named pytest ») ; pytest est dans un extra. `uv sync` a réécrit `uv.lock` dans le clone jetable de macM1 (rien de poussé).
 Fait : les tests ne couvrent que `asym` (`tests/test_n10d_skeleton.py:19-23`). Aucun test n'exerce le nul `sym`, qui est dégénéré (2.3).

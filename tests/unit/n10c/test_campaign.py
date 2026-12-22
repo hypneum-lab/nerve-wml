@@ -473,6 +473,22 @@ def test_sync_skips_untrained_and_failed_rsync_stays_unsynced(tmp_path):
     assert not c.store.load(first)["synced"]
 
 
+def test_sync_requires_a_jump_host(tmp_path, monkeypatch, capsys):
+    argv = ["--campaign-dir", str(tmp_path), "--to", "u@h:/p"]
+    seen = []
+    monkeypatch.setattr(rc, "sync_runs",
+                        lambda d, to, *, jump: seen.append(jump) or [])
+    monkeypatch.delenv("N10C_JUMP", raising=False)
+    with pytest.raises(SystemExit) as e:
+        rc.sync_main(argv)
+    assert e.value.code == 2 and "N10C_JUMP" in capsys.readouterr().err
+    assert seen == []
+    monkeypatch.setenv("N10C_JUMP", "u@env")
+    assert rc.sync_main(argv) == rc.EXIT_OK
+    assert rc.sync_main([*argv, "--jump", "u@cli"]) == rc.EXIT_OK
+    assert seen == ["u@env", "u@cli"]
+
+
 def test_kxkm_evaluates_synced_macm1_runs_but_never_trains_them(tmp_path):
     mac = _sync_fixture(tmp_path)
     kx, calls = _campaign(tmp_path / "kx", lambda n, kw: _rec(), host="kxkm")

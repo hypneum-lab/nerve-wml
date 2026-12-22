@@ -53,6 +53,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import os
 import platform
 import re
 import shutil
@@ -904,9 +905,6 @@ def rsync_archive(run_dir: Path, files: list[Path], target: str, run_id: str,
             raise RuntimeError(f"rsync of campaign files failed: {r.stderr.strip()}")
 
 
-DEFAULT_JUMP = "electron@100.78.191.52"  # electron-server
-
-
 def rsync_stage(src: Path, target: str, jump: str) -> None:
     """rsync a staged directory (symlinks followed) to ``user@host:path``;
     never overwrites what already exists at the target."""
@@ -918,7 +916,7 @@ def rsync_stage(src: Path, target: str, jump: str) -> None:
         raise RuntimeError(f"rsync failed: {r.stderr.strip()}")
 
 
-def sync_runs(campaign_dir: Path, target: str, *, jump: str = DEFAULT_JUMP,
+def sync_runs(campaign_dir: Path, target: str, *, jump: str,
               rsync_fn: Callable[[Path, str, str], None] = rsync_stage) -> list[q.RunSpec]:
     """Copy trained macM1 runs to the KXKM campaign dir for evaluation.
 
@@ -977,8 +975,11 @@ def sync_main(argv: list[str]) -> int:
     p.add_argument("--campaign-dir", type=Path, required=True)
     p.add_argument("--to", required=True,
                    help="user@kxkm:/path/to/KXKM/campaign-dir")
-    p.add_argument("--jump", default=DEFAULT_JUMP)
+    p.add_argument("--jump", default=os.environ.get("N10C_JUMP"),
+                   help="user@jump-host (default: $N10C_JUMP)")
     a = p.parse_args(argv)
+    if not a.jump:
+        p.error("--jump or N10C_JUMP is required (user@jump-host)")
     done = sync_runs(a.campaign_dir, a.to, jump=a.jump)
     print(f"synced {len(done)} run(s)")
     return EXIT_OK

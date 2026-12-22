@@ -165,7 +165,7 @@ checkpoints are copied (through the electron-server jump):
 
     python -m experiments.procgen_multiagent_gtm_comm.campaign.run_campaign sync \
       --campaign-dir ~/n10c/campaign \
-      --to <gpu-host>:/ai/saisail/n10c-run/campaign
+      --to <gpu-host>:/ai/saisail/n10c-run/campaign --jump <jump-host>
 
 (`sync` copies `runs/<id>/{run.json,<last ckpt>}` first and
 `status/<id>.json` second, never overwrites, marks the run `synced` on
