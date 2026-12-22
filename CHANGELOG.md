@@ -13,13 +13,17 @@ All notable changes to `nerve-wml` follow [Keep a Changelog](https://keepachange
   information than them; the KSG value was an estimator failure (0.06–0.41
   nats raw, 1.96–2.60 once standardised, against 1.76–1.82 for the codes). The
   0.93 stands as measured, but the shared content is almost entirely the input
-  cluster. Where corrected: README, ADR-0001 (amendment). Remaining
-  occurrences: `papers/paper1/main.tex` (abstract, Related Work, Tests (1),
-  (7) and (8)), `docs/positioning.md` (three places), `.zenodo.json` (the
-  v1.10.0 description), the "amplification" output of
-  `scripts/remeasure_mi_review_item2.py` and
-  `scripts/measure_mi_multi_estimator.py`, and the `vq_amplification_ratio`
-  field they wrote to `mi_review_item2.json` and `mi_multi_estimator.json`. Older entries of this file and
+  cluster. Where corrected: README, ADR-0001 (amendment), paper 1
+  (abstract, Related Work, Tests (1), (6), (7) and (8), summary of tests,
+  Limitations), `docs/positioning.md`,
+  `.zenodo.json`, and the output of `scripts/remeasure_mi_review_item2.py`
+  and `scripts/measure_mi_multi_estimator.py`. The two scripts now write
+  `plugin_over_raw_ksg_ratio` instead of `vq_amplification_ratio`. Paper
+  Test (7) also states that the Miller-Madow row is not a debiased value.
+  Claim B is retitled "Shared
+  task-level code across substrates". Kept as record: the
+  `vq_amplification_ratio` field in `mi_review_item2.json` and
+  `mi_multi_estimator.json`, and the published v1.10.0 archive. Older entries of this file and
   `docs/changelog/v1.5.3.md` are kept as record. Check:
   `scripts/check_ksg_lower_bound.py`.
 

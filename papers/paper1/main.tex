@@ -36,13 +36,14 @@ $N=64$; direction stable (LIF $\geq$ MLP) in 19/20 multi-seed
 measurements (5 seeds $\times$ 4 $N$-points, with $N=2$ completed
 in v1.7.0; 4/5 at $N=2$, 5/5 at $N{=}16$, $N{=}32$, $N{=}64$). The triple-substrate version closes from $8.2\%$ at
 $N=15$ to $4.3\%$ at $N=60$ over 5 seeds each.
-\textbf{(B) Substrate-agnostic information transmission.} For two
+\textbf{(B) Shared task-level code across substrates.} For two
 independently trained substrates on the same input, the mutual
 information between their emitted codes over the 64-code alphabet
 is $\mathrm{MI} / H = 0.91$ at $N=1$, strengthening to $0.96$ at
 $N=16$ pool scale (192 cross-pair measurements) --- on post-VQ
-discrete codes; the pre-VQ continuous value is $\approx 0.10$
-(debiased, see \S\ref{sec:info-tx} and ADR-0001). Round-trip fidelity
+discrete codes. In the three single MLP--LIF pairs where we
+checked it, the shared content is almost entirely the identity of the
+input cluster (\S\ref{sec:info-tx}, Test~(1)). Round-trip fidelity
 through learned transducers MLP $\to$ LIF $\to$ MLP retains $99\%$
 of direct-MLP accuracy; cross-substrate merge (a frozen LIF decoding
 MLP-emitted codes alone through a learned transducer) retains
@@ -105,7 +106,7 @@ and errors to $\theta$.
 % from figures in Huh et al.; not checked against their text.
 Our measured $0.174$ sits near the lower bound of Huh et al.'s cross-modality range ($0.15$--$0.25$), which extends up to $\sim 0.50$ for same-modality pairs; this placement reflects the structural heterogeneity between ANN and spiking substrates, not a ceiling on PRH validity.
 
-Our \texttt{MI}/\texttt{H} ratio on emitted discrete codes (\S\ref{sec:info-tx}) occupies the slot this family leaves open: we measure, at the discrete protocol-output level, what Kornblith's CKA, Morcos's PWCCA, Moschella's relative representations, and Hosseini et al.'s model-to-brain alignment measure on continuous hidden states. Empirically we observe $\mathrm{MI}/\mathrm{H} \approx 0.953$ versus $\mathrm{CKA}$ on the corresponding argmax one-hots of $0.910$ (\S\ref{sec:info-tx}); the $4.3$-percentage-point gap tracks soft many-to-one code mappings that kernel-alignment metrics miss by construction. CKA is reported here as a comparison point, not as a stand-alone criterion of shared representation: networks differing only by their random initialisation can score a CKA close to zero while model stitching finds them close (up to $3\%$ error; Bansal et al.~\cite{bansal2021stitching}, Table~1, p.~5); two random networks can obtain a higher CKA than two networks trained on the same task, because similarity matrices inherit the similarity of the inputs (survey of Klabunde et al.~\cite{klabunde2025similarity}, App.~C.3, p.~46); and CKA computed from a limited number of units systematically underestimates the population-level value~\cite{kang2025spectral}. Shang et al.~\cite{shang2026displacement} offer a reading of the gap between our post-VQ and pre-VQ figures (\S\ref{sec:info-tx}, Test~(1)): across independently trained encoders, the displacement vectors between samples are largely preserved under a single orthogonal map while absolute positions are not, so pointwise similarity can be weak while shared relational structure is strong. Quantisation onto a common alphabet plausibly retains the latter and discards the former; we have not tested this directly.
+Our \texttt{MI}/\texttt{H} ratio on emitted discrete codes (\S\ref{sec:info-tx}) occupies the slot this family leaves open: we measure, at the discrete protocol-output level, what Kornblith's CKA, Morcos's PWCCA, Moschella's relative representations, and Hosseini et al.'s model-to-brain alignment measure on continuous hidden states. Empirically we observe $\mathrm{MI}/\mathrm{H} \approx 0.953$ versus $\mathrm{CKA}$ on the corresponding argmax one-hots of $0.910$ (\S\ref{sec:info-tx}); the $4.3$-percentage-point gap tracks soft many-to-one code mappings that kernel-alignment metrics miss by construction. CKA is reported here as a comparison point, not as a stand-alone criterion of shared representation: networks differing only by their random initialisation can score a CKA close to zero while model stitching finds them close (up to $3\%$ error; Bansal et al.~\cite{bansal2021stitching}, Table~1, p.~5); two random networks can obtain a higher CKA than two networks trained on the same task, because similarity matrices inherit the similarity of the inputs (survey of Klabunde et al.~\cite{klabunde2025similarity}, App.~C.3, p.~46); and CKA computed from a limited number of units systematically underestimates the population-level value~\cite{kang2025spectral}. Shang et al.~\cite{shang2026displacement} report a further limit of pointwise comparison on continuous representations: across independently trained encoders, the displacement vectors between samples are largely preserved under a single orthogonal map while absolute positions are not, so pointwise similarity can be weak while shared relational structure is strong. We have not tested whether this pattern holds for our substrates.
 
 \textbf{Adjacent abstraction layers: model IRs and event transports.}
 Two recent lines define communication structure for brain-inspired
@@ -372,11 +373,11 @@ $N=64$ (5 seeds) & $2.73\%$  & $3.71\%$  & 5/5 \\
 \section{Information Transmission (v0.8)}
 \label{sec:info-tx}
 
-The scaling law in \S Threats establishes \textbf{substrate-equivalent task competence}: MLP and LIF cohorts reach comparable accuracies at pool scale, with a $\sim 2\text{--}3\%$ plateau gap. That is Claim A. The title of this paper promises more: \emph{substrate-agnostic information transmission} (Claim B) --- that neuroletters emitted by one substrate can be \emph{decoded coherently} by another. This section reports three direct measurements of Claim B, complemented by a post-hoc mutual-kNN validation in Test~(6) that situates nerve-wml as an empirical instantiation of the Platonic Representation Hypothesis~\cite{huh2024platonic} on heterogeneous biologically-inspired substrates.
+The scaling law in \S Threats establishes \textbf{substrate-equivalent task competence}: MLP and LIF cohorts reach comparable accuracies at pool scale, with a $\sim 2\text{--}3\%$ plateau gap. That is Claim A. Claim B goes further: a \emph{shared task-level code across substrates} --- that neuroletters emitted by one substrate can be \emph{decoded coherently} by another. This section reports three direct measurements of Claim B, complemented by a post-hoc mutual-kNN validation in Test~(6) that situates nerve-wml as an empirical instantiation of the Platonic Representation Hypothesis~\cite{huh2024platonic} on heterogeneous biologically-inspired substrates.
 
 \textbf{(1) Mutual information between emitted codes.} For $x$ sampled from \texttt{HardFlowProxyTask}, let $c_{\text{MLP}}(x)$ and $c_{\text{LIF}}(x)$ be the $\arg\max$ codes from each substrate's $\pi$ head. Over five seeds at $N=1$, $\operatorname{MI}(c_{\text{MLP}}, c_{\text{LIF}}) / H(c_{\text{MLP}}) \approx 0.91$. Extended to the $N=16$ pool (64 MLP--LIF cross-pairs per seed over three seeds, 192 pair measurements total), the ratio \emph{strengthens} to $0.96$ --- pool-scale averaging aligns codes across substrates, not just accuracies. Two independently trained substrate populations share $\sim 95\%$ of their code information; they are \emph{not} encoding orthogonally despite different dynamics.
 
-\emph{Bias and representation caveat (v0.8).} This ratio is measured on \emph{post-VQ} $\arg\max$ codes at $N=5000$. It is \emph{not} a small-sample artefact: it survives Panzeri--Treves debiasing ($0.931$) and a permutation null ($\text{null mean} \approx 0.005$, $p<0.01$), answering the external-review concern that an inflated plug-in MI could be the null expectation. It is, however, \emph{representation-dependent}: computing Kraskov--KSG mutual information on the \emph{pre-VQ continuous} embeddings of the same activations yields $\mathrm{MI}/H \approx 0.095$, so the argmax quantisation amplifies the apparent shared information by $\sim 10\times$. The discrete figure must be read as a post-VQ, debiased measurement and cited alongside the continuous value (see ADR-0001).
+\emph{Bias and representation caveat (v0.8).} This ratio is measured on \emph{post-VQ} $\arg\max$ codes at $N=5000$. It is \emph{not} a small-sample artefact: it survives Panzeri--Treves debiasing ($0.931$) and a permutation null (null mean $0.007$ plug-in, $0.002$ debiased; $p<0.01$), answering the external-review concern that an inflated plug-in MI could be the null expectation. What the codes share is, however, almost entirely the input cluster. \texttt{HardFlowProxyTask} draws each input from one of six clusters ($\ln 6 \approx 1.79$ nats); the codes share $1.78$, $1.76$ and $1.82$ nats (3 seeds), but only $0.001$, $0.000$ and $0.077$ nats once the cluster is known, and only the last value exceeds its within-cluster permutation null. Both substrates see the same input and train on the same task, so this figure shows that both encode the cluster, not that they share a substrate-independent code beyond it. \emph{Correction (2026-12-22):} earlier versions reported a pre-VQ KSG value of $\mathrm{MI}/H \approx 0.095$ and concluded that quantisation amplifies shared information $\sim 10\times$. That conclusion is withdrawn. The codes are deterministic functions of the embeddings, so by the data-processing inequality they cannot share more information than the embeddings do; the KSG value is an estimator failure (Test~(7), ADR-0001, \texttt{scripts/check\_ksg\_lower\_bound.py}).
 
 \textbf{(2) Round-trip fidelity.} A two-stage pipeline
 $x \to \texttt{MLP.emit} \to T_{M \to L} \to \texttt{LIF.emit} \to T_{L \to M} \to \arg\max$
@@ -456,10 +457,9 @@ the $0.15$--$0.25$ range reported by Huh et al.\ for cross-modality model
 pairs.
 % DINOv2 and CLIP are both vision models in Huh et al., so the former
 % example was dropped (bib audit 2026-11-04); range read from figures. The signal is monotone across $k$ and stable
-across seeds. Combined with the post-VQ $\mathrm{MI}/H{=}0.91$--$0.96$ of
-Test~(1), this situates nerve-wml as an empirical PRH validation on
-structurally heterogeneous substrates at both continuous (pre-VQ) and
-discrete (post-VQ) representational levels. Reproducible via
+across seeds. This is consistent with the PRH at the continuous (pre-VQ)
+level. The post-VQ $\mathrm{MI}/H$ of Test~(1) adds little to it, since
+that shared content is almost entirely the input cluster. Reproducible via
 \texttt{uv run python scripts/platonic\_rh\_alignment.py}.
 
 \textit{Global versus local alignment.} Three 2026 analyses sharpen what
@@ -510,16 +510,15 @@ relational} structure under the nerve protocol --- not that their
 metric geometry coincides, nor that they converge to a single Platonic
 representation. We have not computed a global relational measure such
 as $H_0$ skeleton overlap, so we make no claim either way about global
-relational structure. This conservative reading is sufficient for the
-substrate-agnostic transmission claim, which only requires that a
-decoder can recover neighbours, not that the two embedding spaces are
-globally isometric.
+relational structure. This conservative reading is sufficient for Claim~B,
+which concerns shared task-level content and does not require the two
+embedding spaces to be globally isometric.
 
 \textbf{(7) Multi-estimator robustness (v1.5.3).} To address the
 single-estimator caveat raised by \texttt{bouba\_sens} section~6.3,
 we complement the plug-in $\mathrm{MI}/H(a)$ of Test~(1) with three
 additional estimators on a 3-seed reproduction of
-\texttt{run\_w2\_hard}: Miller-Madow bias-corrected discrete MI,
+\texttt{run\_w2\_hard}: a Miller-Madow variant of discrete MI (see the sign caveat below),
 Kraskov-St\"ogbauer-Grassberger ($k{=}3$ $k$-NN, Kraskov 2004), and
 MINE (Belghazi et al.\ 2018, DV bound, critic hidden${=}128$,
 $500$ epochs). KSG and MINE both operate on continuous pre-VQ
@@ -551,25 +550,27 @@ estimators in nats (unbounded); Table~\ref{tab:mi-multi} summarises.
   \end{tabular}
 \end{table}
 
-The two \emph{discrete} estimators agree within
-$\Delta = 0.007 \leq 0.10$, confirming the post-VQ
-$\mathrm{MI}/H(a)$ headline is robust to plug-in bias correction.
-This is the \emph{load-bearing} robustness claim.
+The \emph{load-bearing} robustness check is Panzeri--Treves
+($0.931$ against $0.932$ plug-in, Test~(1)): the post-VQ
+$\mathrm{MI}/H(a)$ headline survives bias correction. The Miller-Madow
+row is not a debiased value, because our implementation adds its bias
+term where the correction for MI should subtract it; its
+$\Delta = 0.007$ from the plug-in only indicates the size of that term.
 
 On the \emph{continuous} side, MINE ($1.91$ nats) and converted
-plug-in ($1.80$ nats) agree within $\sim 6\%$, suggesting that the
-VQ quantisation preserves MI near-losslessly on
-\texttt{HardFlowProxyTask} --- consistent with an argmax snap
-that does not lose information when the upstream encoder already
-concentrates input classes onto a small effective alphabet ($7$--$27$
-of $64$ codes used empirically). KSG, in contrast, returns $0.19$
-nats, an order of magnitude below the other three estimators.
-Section~(8) below shows that KSG on the same task with a wider
-effective alphabet (DVNC baseline) \emph{over-estimates} by a
-comparable factor, confirming that KSG is unreliable for this
-\mbox{$(d, N, \text{alphabet})$} regime; we report it for
-transparency and to mark the open methodological question, not as
-a load-bearing figure. Reproducible via
+plug-in ($1.80$ nats) agree within $\sim 6\%$. This agreement does not
+validate either as the pre-VQ value: the embeddings are noiseless
+functions of one input, so their MI is not well defined as a finite
+number. KSG, in contrast, returns $0.19$
+nats, an order of magnitude below the post-VQ codes. Since the codes
+are functions of the embeddings, this violates the data-processing
+inequality: the KSG value is an estimator failure, not a measure of
+pre-VQ shared information. The LIF embeddings have a standard
+deviation $10$ to $14$ times that of the MLP ones; standardising each
+dimension, which leaves the true MI unchanged, raises KSG from
+$0.06$--$0.41$ to $1.96$--$2.60$ nats
+(\texttt{scripts/check\_ksg\_lower\_bound.py}). We keep the raw value
+in the table as a record. Reproducible via
 \texttt{uv run python scripts/measure\_mi\_multi\_estimator.py}
 (plus \texttt{scripts/measure\_mi\_mine.py} for the MINE row).
 
@@ -614,16 +615,13 @@ carries more MI in absolute nats ($2.30$ vs $1.80$ post-VQ)
 because its wider alphabet raises the attainable ceiling
 $H(a)$; nerve-wml saturates its narrower alphabet more
 completely ($\mathrm{MI}/H(a) = 0.93$ vs $0.81$). These are
-complementary facts, not a contradiction. (ii) \emph{KSG scale
-dependence}: on nerve-wml (narrow alphabet, $H(a) \approx 1.9$
-nats) KSG reports $0.19$ nats, far below MINE and plug-in; on
-DVNC (wider alphabet, $H(a) \approx 2.8$ nats) KSG reports
-$3.57$ nats, exceeding $H(a)$ and therefore above any valid
-normalised interpretation. This opposite-direction bias,
-driven only by the effective alphabet and not by the method's
-architecture, reinforces the KSG caveat of Test~(7) and
-supports MINE as the more robust continuous estimator for this
-comparison class.
+complementary facts, not a contradiction. (ii) \emph{Raw KSG is not
+comparable across the two columns}: it reports $0.19$ nats on nerve-wml,
+an estimator failure (Test~(7)), and $3.57$ nats on DVNC. The latter
+exceeds $H(a)$, which is not in itself an error, since $H(a)$ does not
+bound the MI of continuous embeddings. We have not checked the DVNC
+value under standardisation and draw no conclusion from the KSG row,
+nor does it validate MINE.
 
 The principal contribution of nerve-wml relative to DVNC is
 therefore not a headline accuracy or MI advantage on matched
@@ -863,7 +861,7 @@ An attractor-based receiver, which decodes message tokens by associative-memory 
 Reproducible via \texttt{scripts/transmission\_full\_protocol.py} (data
 \texttt{figures/transmission\_full\_protocol.json}).
 
-Together Tests (1)--(3) pin Claim B empirically: the Nerve Protocol does more than expose a shared interface --- it carries information that crosses the substrate boundary with minimal loss. The tests \texttt{test\_mi\_between\_substrates\_is\_high}, \texttt{test\_mi\_at\_pool\_scale\_strengthens}, \texttt{test\_round\_trip\_fidelity\_preserves\_accuracy}, and \texttt{test\_cross\_substrate\_merge\_approaches\_mlp\_accuracy} pin the measurements. Tests~(10) and (11) of v1.7.0 refine this conclusion: the protocol carries information that otherwise requires a shared frontend (Test~10) and does so robustly across matched-capacity scales (Test~11). Test~(12) of v1.9.4 closes the deployment gap: transmission survives the \emph{full} discrete $\gamma/\theta$ protocol, not only the idealised continuous-logit read-out.
+Together Tests (1)--(3) support Claim B in its task-level sense: the two substrates emit codes that share task-relevant content. They do not show a substrate-independent code beyond the input cluster (Test~(1)). The tests \texttt{test\_mi\_between\_substrates\_is\_high}, \texttt{test\_mi\_at\_pool\_scale\_strengthens}, \texttt{test\_round\_trip\_fidelity\_preserves\_accuracy}, and \texttt{test\_cross\_substrate\_merge\_approaches\_mlp\_accuracy} pin the measurements. Tests~(10) and (11) of v1.7.0 refine this conclusion: the protocol carries information that otherwise requires a shared frontend (Test~10) and does so robustly across matched-capacity scales (Test~11). Test~(12) of v1.9.4 closes the deployment gap: transmission survives the \emph{full} discrete $\gamma/\theta$ protocol, not only the idealised continuous-logit read-out.
 
 \section{Reproducibility}
 
@@ -1002,7 +1000,7 @@ natural next step.
 
 \item \textbf{Spectral entropy 4-arm ordering is B-dependent.} As documented in \S\ref{sec:limitations} (Renf 10, \texttt{2026-05-20-renf10-batch-sensitivity.md}), the strict 4-arm ordering `null < akorn\_best < gtm < simple\_gating' reported in Renf 7 holds only at batch size B=256. At $B \in \{64, 128, 512\}$ the AKOrN arm exhibits seed-variance $\sigma_{H_\mathrm{spec}} \approx 0.6$ and its rank flips with random initialisation. The robust, B-invariant claim is the two pairwise gaps: `gtm > null' ($\Delta \geq 0.05$ bits, $p < 10^{-15}$ at all $B$) and `gtm $\ll$ simple\_gating' (gap $\geq 1.0$ bits, $p < 10^{-15}$ at all $B$).
 
-\item \textbf{CKNNA is N-dependent metric.} The centered kernel nearest-neighbour alignment (CKNNA, introduced by Huh et al.~\cite{huh2024platonic}; null calibration by Gröger et al.~\cite{aristotelianprh2026}) used to validate Claim B (Platonic Representation Hypothesis on discrete codes, \S\ref{sec:info-tx}) is a function of sample count N and pool size. The reported alignment 0.174 at k=10 (3 seeds) represents cross-substrate heterogeneous ANN vs.\ spiking LIF, not a universal constant. Reproducibility requires exact N, k, and seed specification.
+\item \textbf{CKNNA is N-dependent metric.} The centered kernel nearest-neighbour alignment (CKNNA, introduced by Huh et al.~\cite{huh2024platonic}; null calibration by Gröger et al.~\cite{aristotelianprh2026}) and the mutual-kNN score we report on continuous pre-VQ embeddings (\S\ref{sec:info-tx}, Test~(6)) are functions of sample count N and pool size. The reported mutual-kNN alignment 0.174 at k=10 (3 seeds) represents cross-substrate heterogeneous ANN vs.\ spiking LIF, not a universal constant. Reproducibility requires exact N, k, and seed specification.
 
 \end{enumerate}
 

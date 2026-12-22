@@ -245,7 +245,7 @@ data, architecture scale, and temporal streaming. Two claims are quantified:
 **Claim A — Substrate-agnostic polymorphism (task competence converges).**
 Three structurally distinct substrates (stateless MLP, spiking LIF with surrogate-gradient, attention-based Transformer) reach comparable accuracies via the shared Nerve Protocol.
 
-**Claim B — Substrate-agnostic information transmission (codes align).**
+**Claim B — Shared task-level code across substrates (codes align).**
 Independent substrates share a high fraction of their emitted **post-VQ discrete**
 code information (MI/H ≈ 0.93 on the argmax codes, N=5000, bias-corrected
 Panzeri–Treves, permutation p<0.01); a frozen LIF can recover a trained MLP's
