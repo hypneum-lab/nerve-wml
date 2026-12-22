@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Drive CKNNA bench on KXKM-AI 4090 via SSH jump.
+# Usage: KXKM_HOST=user@gpu-host bash scripts/cknna_remote_runner.sh
 
 JUMP=${JUMP:-electron-server}
-HOST=${KXKM_HOST:-kxkm@10.2.0.237}
+HOST="${KXKM_HOST:?set KXKM_HOST=user@gpu-host}"
 REMOTE_DIR=${REMOTE_DIR:-/tmp/nerve-wml-bench}
 LOCAL_OUT=${LOCAL_OUT:-docs/superpowers/research/2026-05-20-gpu-backend-bench-cuda.json}
 

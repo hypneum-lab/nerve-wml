@@ -63,23 +63,24 @@ path. Only SIGKILL of the wrapper leaves the flag behind: then remove
       pauses other processes.
 - [ ] Disk space: check `df -h /ai/saisail` (checkpoints every 1M
       pair-steps, about 50 per run kept; size one with a smoke run).
-- [ ] Archive target `electron@100.78.191.52:/home/electron/archives/n10c/`
+- [ ] Archive target `<archive-host>:/home/electron/archives/n10c/`
       exists. KXKM cannot reach electron-server: do NOT pass `--archive-to`
       on KXKM (its runs get `archive_via: "pull"`, a missing push is not a
       failure). Instead run `campaign/pull_archive.sh` ON electron-server
-      (by hand or cron; pulls completed runs from
-      `electron@10.2.0.237:/ai/saisail/n10c-run/campaign`, idempotent, log in
+      (by hand or cron; pulls completed runs from `KXKM_SRC`, required, e.g.
+      `<gpu-host>:/ai/saisail/n10c-run/campaign`; idempotent, log in
       `$DEST/pull.log`). macM1 may still push with `--archive-to`.
 - [ ] `--dry-run` shows all guards passing and the expected duration.
 - [ ] Both hosts ready (KXKM: micro_batch_pairs 512 + clear_cache from PR #53 merged).
 
 ## Deploy (KXKM, after go)
 
+    export N10C_JUMP=<jump-host> N10C_HOST=<gpu-host>   # user@host, required
     bash kxkm/deploy.sh --dry-run     # prints commit, target, pins
     bash kxkm/deploy.sh               # bundle -> /ai/saisail/n10c-run/{repo,.venv}
 
-Goes through the electron-server jump (`-J electron@100.78.191.52`,
-target `electron@10.2.0.237`); no `tailscale switch`. Work only under
+Goes through the electron-server jump (`-J $N10C_JUMP`,
+target `$N10C_HOST`); no `tailscale switch`. Work only under
 `/ai/saisail`. Needs `uv` already on the host (otherwise it stops: no
 new install without review). Venv pins: Python 3.10 (uv managed),
 mlx==0.31.1, mlx-cuda-12==0.31.1, numpy==1.26.4, gym3==0.3.3,
@@ -164,12 +165,12 @@ checkpoints are copied (through the electron-server jump):
 
     python -m experiments.procgen_multiagent_gtm_comm.campaign.run_campaign sync \
       --campaign-dir ~/n10c/campaign \
-      --to electron@10.2.0.237:/ai/saisail/n10c-run/campaign
+      --to <gpu-host>:/ai/saisail/n10c-run/campaign
 
 (`sync` copies `runs/<id>/{run.json,<last ckpt>}` first and
 `status/<id>.json` second, never overwrites, marks the run `synced` on
 macM1 only after both succeeded, and can be repeated. Equivalent manual
-step: `rsync -aL --ignore-existing -e "ssh -J electron@100.78.191.52" ...`.)
+step: `rsync -aL --ignore-existing -e "ssh -J <jump-host>" ...`.)
 Re-run the KXKM campaign command afterwards: it evaluates the newly
 synced runs and never trains them. The finished event reports
 `awaiting_sync`.
