@@ -6,16 +6,16 @@ All notable changes to `nerve-wml` follow [Keep a Changelog](https://keepachange
 
 ### Docs
 
-- **Erratum 2026-12-22 — four Claim B readings (paper 1, README).**
+- **Erratum 2026-12-22 — four Claim B readings and EEG reporting (paper 1, README).**
   (1) Round-trip 0.99, cross-merge 0.97 and full-protocol 0.924 were read as
   code information surviving. They are accuracy ratios with a high floor:
   the input cluster alone gives 0.51-0.60 accuracy depending on the seed
   (mean 0.555 over 20 seeds, against 0.549 direct). The
   published evaluation also reused 70-99 of its 512 rows per seed from
-  substrate training. Re-evaluated on 20,000 independent rows per seed, the
-  continuous path exceeds the floor on 6 seeds of 20 and the discrete
-  protocol on 1, or 3 when its transducer takes the argmax instead of
-  sampling. Check: `scripts/check_transmission_independent_eval.py`. (2) Test (4c) "structural, not task-gated" is
+  substrate training. Re-evaluated on 20,000 independent rows per seed,
+  accuracy is significantly above the floor on 6 seeds of 20 for the
+  continuous path and on 1 for the discrete protocol, or 3 when its
+  transducer takes the argmax instead of sampling. Check: `scripts/check_transmission_independent_eval.py`. (2) Test (4c) "structural, not task-gated" is
   withdrawn: tokens share one distribution and no state is carried, so equal
   MI at filler steps was expected. (3) Test (9) on EEG rejects independence;
   it does not establish a general principle. (4) Test (10) "the VQ protocol
@@ -24,7 +24,8 @@ All notable changes to `nerve-wml` follow [Keep a Changelog](https://keepachange
   published accuracy values are unchanged. (5) EEG reporting: Test (9) has
   4130 test epochs (not 2052), LIF is ahead on 2 seeds of 3, and the null
   supports p = 1/1001 per seed (not p < 1e-5); in the scale sweep MLP is
-  ahead at d = 32; the README cited the wrong JSON file. Check: `scripts/check_ksg_lower_bound.py`.
+  ahead at d = 32; the sweep used the earlier 5-subject extraction (2052
+  test epochs), not 10 subjects; the README cited the wrong JSON file. Check: `scripts/check_ksg_lower_bound.py`.
 
 - **Erratum 2026-12-22 — "VQ amplifies shared information ~10×" (ADR-0001).**
   Claim as published: the pre-VQ KSG value MI/H ≈ 0.095 shows that argmax

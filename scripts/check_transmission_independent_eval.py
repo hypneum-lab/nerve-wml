@@ -113,6 +113,8 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path(
         "papers/paper1/figures/transmission_independent_eval.json"))
     args = ap.parse_args()
+    if args.n_eval < 1 or args.n_eval == 64:
+        ap.error("--n-eval must be positive and differ from the training batch, 64")
 
     with ProcessPoolExecutor(args.workers) as pool:
         rows = list(pool.map(run_seed, [(s, args.n_eval) for s in range(args.seeds)]))
