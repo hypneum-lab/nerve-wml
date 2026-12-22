@@ -58,13 +58,15 @@ substrate-agnosticism claim was requalified in lockstep across the paper and thi
 README. See [`CHANGELOG.md`](CHANGELOG.md) and the ADRs for detail.
 
 - **REVIEW ② (MI estimator bias)** — [ADR-0001](docs/adr/0001-mi-bias-correction-and-null-model.md).
-  Added a Panzeri–Treves bias-corrected estimator and a permutation null for every
-  estimator, re-measured on the real codes (N=5000, 3 seeds). **Two-stage honest
-  verdict:** the MI/H ≈ 0.93 **post-VQ** figure *survives* bias/null (plug-in 0.932,
-  PT 0.931, null ~0.005, p<0.01) — held by large N, not by seed stability — **but is
-  over-stated ~10×**: debiased KSG on the **pre-VQ continuous** embeddings gives
-  MI/H ≈ **0.10**. The argmax quantisation manufactures most of the apparent alignment.
-  The 0.93 is never to be cited alone — always "post-VQ" + the ≈0.10 continuous value.
+  Added a Panzeri–Treves bias-corrected estimator and a permutation null for the
+  discrete and KSG estimators, re-measured on the real codes (N=5000, 3 seeds). The
+  MI/H ≈ 0.93 **post-VQ** figure *survives* bias/null (plug-in 0.932, PT 0.931,
+  permutation null 0.007 plug-in, 0.002 PT, p<0.01) — held by large N, not by seed stability.
+  **Corrected 2026-12-22:** the second half of the original verdict (that the figure is
+  over-stated ~10× because the argmax manufactures the alignment, based on a pre-VQ KSG
+  value of ≈0.10) is **withdrawn**. That
+  KSG value was an estimator failure. The 0.93 still needs a caveat, but a different
+  one: what the codes share is almost entirely the **input cluster** (see Claim B).
 - **REVIEW ① (novelty / prior art)** — [ADR-0002](docs/adr/0002-novelty-vs-prior-art-relative-representations.md).
   Cross-architecture representational convergence is **conceded as prior art**
   (Moschella 2022, PRH Huh 2024); the contribution is delimited to **measurement at
@@ -247,12 +249,22 @@ Three structurally distinct substrates (stateless MLP, spiking LIF with surrogat
 Independent substrates share a high fraction of their emitted **post-VQ discrete**
 code information (MI/H ≈ 0.93 on the argmax codes, N=5000, bias-corrected
 Panzeri–Treves, permutation p<0.01); a frozen LIF can recover a trained MLP's
-task competence via a learned linear transducer. **Caveat (ADR-0001):** this
-post-VQ figure is *not* a small-sample artefact, but it overstates shared
-information by ~10× — debiased Kraskov–KSG on the **pre-VQ continuous**
-embeddings of the same activations gives MI/H ≈ **0.10**. The argmax
-quantisation manufactures most of the apparent alignment, so the 0.93 must
-always be read as post-VQ and cited alongside the ≈0.10 continuous value.
+task competence via a learned linear transducer. **Caveat (ADR-0001, amended
+2026-12-22):** this figure is *not* a small-sample artefact, but what the codes
+share is almost entirely the identity of the input cluster (6 values, ln 6 ≈
+1.79 nats): given the cluster, the codes share only 0.001 / 0.000 / 0.077 nats
+(3 seeds; only the last exceeds its permutation null). Both substrates see the same input and train on the same task, so
+the figure shows that both encode that cluster; it does not show a
+substrate-independent code beyond it.
+
+An earlier version of this section said that quantisation "manufactures most of
+the apparent alignment", citing a pre-VQ KSG value of MI/H ≈ 0.10. **That claim
+is withdrawn.** The codes are deterministic functions of the embeddings, so
+they cannot share more information than the embeddings do. KSG returned
+0.06–0.41 nats where the codes already share 1.76–1.82; standardising each
+dimension, which leaves the true MI unchanged, raises it to 1.96–2.60.
+Neither value estimates the true pre-VQ MI; only the inequality is used.
+Reproduce: `uv run python scripts/check_ksg_lower_bound.py`.
 
 ### Headline measurements
 
@@ -260,7 +272,7 @@ always be read as post-VQ and cited alongside the ≈0.10 continuous value.
 |---|---|---|
 | **Pool scaling law** (MLP ↔ LIF, HardFlow) | $N=2 \to 10.71\%$, $N=16 \to 6.71\%$, $N=32 \to 2.39\%$, $N=64 \to 2.73\%$ plateau. 5 % contract holds distributionally at $N \geq 32$. | `figures/w2_hard_scaling.pdf` |
 | **Triple-substrate pool** (MLP + LIF + TRF) | $N=15 \to 8.16\%$, $N=30 \to 5.86\%$, $N=60 \to 4.33\%$ | v1.1.4 |
-| **Mutual information** (codes MLP ↔ LIF, **post-VQ discrete**) | $\mathrm{MI}/H \approx 0.93$ on argmax codes (N=5000, 3 seeds; bias-corrected Panzeri–Treves 0.931, permutation null ~0.005, **p<0.01**). **Pre-VQ continuous (KSG) $\approx 0.10$** — VQ amplifies ~10× (ADR-0001). Historical pool figures: 0.91 at $N=1$, 0.96 at $N=16$ (same post-VQ caveat). | `figures/info_transmission.pdf`, [ADR-0001](docs/adr/0001-mi-bias-correction-and-null-model.md) |
+| **Mutual information** (codes MLP ↔ LIF, **post-VQ discrete**) | $\mathrm{MI}/H \approx 0.93$ on argmax codes (N=5000, 3 seeds; bias-corrected Panzeri–Treves 0.931, permutation null 0.007 plug-in / 0.002 PT, **p<0.01**). Shared content is almost entirely the input cluster; the former "pre-VQ KSG $\approx 0.10$, VQ amplifies ~10×" reading is withdrawn (ADR-0001, amended 2026-12-22). Historical pool figures: 0.91 at $N=1$, 0.96 at $N=16$ (post-VQ). | `figures/info_transmission.pdf`, [ADR-0001](docs/adr/0001-mi-bias-correction-and-null-model.md) |
 | **Round-trip fidelity** (MLP → LIF → MLP) | **0.99** mean (3 seeds) | v0.8 |
 | **Cross-substrate merge** (LIF fed by MLP codes only) | **0.97** mean (3 seeds) | v0.8 |
 | **MNIST real data** | MLP 0.942, LIF 0.941, gap **1.03 %**, MI/H **0.882** | `figures/mnist_scaling.pdf` |
@@ -281,7 +293,7 @@ LIF's spike dynamics give it a substrate-intrinsic expressivity edge on XOR-styl
 1. **The original 12.1 % gap was a decoder asymmetry bug, not a substrate limit.** LIF had a fixed cosine decoder, MLP had a learned head; symmetrizing flipped the sign (LIF now leads).
 2. **Single-seed measurements lie.** Multi-seed revealed the N=16 median is 6.7 %, not the lucky 1.68 %.
 3. **Scaling law is real and monotonic.** Four-point decay $10.7\% \to 6.7\% \to 2.4\% \to 2.7\%$ plateau.
-4. **Claim B is empirical, not architectural.** MI/H ≈ 0.93 **post-VQ** (N=5000, debiased, p<0.01; pre-VQ continuous ≈0.10 — VQ amplifies ~10×, ADR-0001), round-trip 0.99, cross-merge 0.97.
+4. **Claim B is empirical, not architectural.** MI/H ≈ 0.93 **post-VQ** (N=5000, debiased, p<0.01; almost entirely shared input-cluster identity, ADR-0001 amended 2026-12-22), round-trip 0.99, cross-merge 0.97.
 5. **Substrate-direction is stable in 19/20 seeds and survives a null-control (n=50, cross-arch).** LIF's spike edge is a real property, not noise: pooled sign-rate 173/200, bootstrap CI95 excludes 0 at every N (N∈{2,16,32,64}), MLP-vs-MLP same-substrate null symmetric around 0, real edge 2.7×–5.4× the null mean |edge| at pool scale. At N=2 single seeds can match the null 95th-percentile band by init luck (fat right tail); effect is cleanest at N≥16. Compute: x86 Linux CPU (cross-arch replication of macM1 origin). See `papers/paper1/figures/lif_edge_null_n50.json`.
 6. **Architecture scale and pool scale are orthogonal — null-controlled (n=50, cross-arch).** Pool compresses the gap; arch width amplifies it. At d=128 the LIF–MLP edge is 4.83× a symmetric init-variance null (CI95 [0.1075,0.1326] excludes 0, 49/50 seeds positive); at d=16 it is 3.14× null (43/50). N×d corner check (10 seeds): d=128 gap ~0.20 at both N=2 and N=64 (pool-scale ~unchanged); d=16 gap shrinks from ~0.036 to ~0.020 as N grows — the two axes move the gap independently. Honest scope: substrate-INTRINSIC effect on HardFlowProxyTask; NOT agnostic/SOTA. See `papers/paper1/figures/orthogonality_null_n50.json`, `papers/paper1/figures/ortho_corner_check_n10.json`.
 7. **Code alignment is structural, not task-gated.** MI at filler timesteps $\approx$ MI at trained timesteps (0.71 vs 0.72).
@@ -301,7 +313,7 @@ The paper explicitly does **not** claim: a new learning algorithm, superiority o
 
 ### Cross-lab methodology commitment
 
-The sister project `bouba_sens` (2026-04-21, `github.com/hypneum-lab/bouba_sens` tag `v0.5.0`) demonstrated that pre-registered findings in this programme must pass three critical tests before publication: **null-model partition controls**, **bootstrap confidence intervals** on sub-threshold effects, and **multi-estimator robustness** checks for MI-based claims. As of **v1.5.3** (2026-04-21) all three checks are implemented in `nerve_wml.methodology` and applied to the MI/H headline: **null-model rejects chance** at z > 1000 (p < 10⁻³ over 3 seeds × 1000 shuffles), **bootstrap** gives CI95 [0.82, 0.99] intra-seed width ~0.005, and **discrete cross-estimator robustness** holds between plug-in and Miller-Madow (Δ = 0.007). Two continuous estimators (Kraskov KSG and MINE) were applied to the pre-VQ embeddings; they diverge by an order of magnitude (KSG 0.09, MINE 0.99), making the pre-VQ absolute MI magnitude an open methodological question — see paper §Information Transmission Test (7). The post-VQ discrete MI/H headline is unaffected by this ambiguity.
+The sister project `bouba_sens` (2026-04-21, `github.com/hypneum-lab/bouba_sens` tag `v0.5.0`) demonstrated that pre-registered findings in this programme must pass three critical tests before publication: **null-model partition controls**, **bootstrap confidence intervals** on sub-threshold effects, and **multi-estimator robustness** checks for MI-based claims. As of **v1.5.3** (2026-04-21) all three checks are implemented in `nerve_wml.methodology` and applied to the MI/H headline: **null-model rejects chance** at z > 1000 (p < 10⁻³ over 3 seeds × 1000 shuffles), **bootstrap** gives CI95 [0.82, 0.99] intra-seed width ~0.005, and **discrete cross-estimator robustness** holds between plug-in and Panzeri–Treves (Δ = 0.001; the Miller-Madow check first cited here adds its bias term with the wrong sign, see ADR-0001). Two continuous estimators (Kraskov KSG and MINE) were applied to the pre-VQ embeddings and diverge by an order of magnitude (KSG/H 0.09, MINE/H 0.99). The KSG value is an estimator failure: it lies below the MI of the codes, which cannot exceed the pre-VQ MI (ADR-0001, amended 2026-12-22). The post-VQ discrete MI/H headline does not depend on either.
 
 ## Status — 11 gates
 

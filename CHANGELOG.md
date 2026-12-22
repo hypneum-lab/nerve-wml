@@ -6,6 +6,23 @@ All notable changes to `nerve-wml` follow [Keep a Changelog](https://keepachange
 
 ### Docs
 
+- **Erratum 2026-12-22 — "VQ amplifies shared information ~10×" (ADR-0001).**
+  Claim as published: the pre-VQ KSG value MI/H ≈ 0.095 shows that argmax
+  quantisation manufactures most of the MLP/LIF alignment. What is true: the
+  codes are deterministic functions of the embeddings and cannot share more
+  information than them; the KSG value was an estimator failure (0.06–0.41
+  nats raw, 1.96–2.60 once standardised, against 1.76–1.82 for the codes). The
+  0.93 stands as measured, but the shared content is almost entirely the input
+  cluster. Where corrected: README, ADR-0001 (amendment). Remaining
+  occurrences: `papers/paper1/main.tex` (abstract, Related Work, Tests (1),
+  (7) and (8)), `docs/positioning.md` (three places), `.zenodo.json` (the
+  v1.10.0 description), the "amplification" output of
+  `scripts/remeasure_mi_review_item2.py` and
+  `scripts/measure_mi_multi_estimator.py`, and the `vq_amplification_ratio`
+  field they wrote to `mi_review_item2.json` and `mi_multi_estimator.json`. Older entries of this file and
+  `docs/changelog/v1.5.3.md` are kept as record. Check:
+  `scripts/check_ksg_lower_bound.py`.
+
 - **Erratum 2026-11-08 — W2 "12.1 % gap — honest" (catalogue NWML-M2).**
   Claim as published: "W2 true-LIF polymorphie on HardFlowProxyTask
   (12.1 % gap — honest)" and "gap = 12.1 % ... LIF's cosine-similarity
