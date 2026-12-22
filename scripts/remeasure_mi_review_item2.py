@@ -147,7 +147,8 @@ def main() -> None:
             for r in per_seed
         ]
         summary["ksg_null_over_h_a_mean"] = float(np.mean(ksg_null_over_h))
-        summary["vq_amplification_ratio"] = (
+        # Not an amplification: raw KSG fails here (ADR-0001, 2026-12-22).
+        summary["plugin_over_raw_ksg_ratio"] = (
             summary["plugin_mean"] / max(summary["ksg_over_h_a_mean"], 1e-9)
         )
 

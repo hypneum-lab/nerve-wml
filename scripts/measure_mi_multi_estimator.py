@@ -14,6 +14,11 @@ computes MI between MLP and LIF through three estimators:
 If the three estimators agree within epsilon, the MI/H claim is
 cross-estimator robust per bouba_sens section 6.3 methodology.
 
+Raw KSG fails on these embeddings: it falls below the MI of the codes,
+which cannot exceed the pre-VQ MI. Its ratio to the plug-in value is not
+a quantisation effect (ADR-0001, amended 2026-12-22; see
+scripts/check_ksg_lower_bound.py).
+
 GROSMAC-SAFE policy-wise (pure numpy + scipy), but KSG on N=5000
 samples uses roughly 600 MB RAM; run on Tower or kxkm-ai.
 """
@@ -109,9 +114,9 @@ def main() -> None:
     discrete_delta = abs(plugin_mean - mm_mean)
     discrete_robust = discrete_delta < 0.10
     if ksg_norm_mean > 1e-9:
-        amplification_ratio = plugin_mean / ksg_norm_mean
+        plugin_over_ksg = plugin_mean / ksg_norm_mean
     else:
-        amplification_ratio = float("inf")
+        plugin_over_ksg = float("inf")
 
     summary = {
         "discrete_plugin_mean":        plugin_mean,
@@ -120,7 +125,7 @@ def main() -> None:
         "discrete_robust":             discrete_robust,
         "discrete_epsilon":            0.10,
         "continuous_ksg_over_ha_mean": ksg_norm_mean,
-        "vq_amplification_ratio":      amplification_ratio,
+        "plugin_over_raw_ksg_ratio":   plugin_over_ksg,
         "n_seeds":                     len(args.seeds),
         "k":                           args.k,
         "n_kraskov":                   args.n_kraskov,
@@ -166,14 +171,10 @@ def main() -> None:
     )
     print()
     print(
-        f"VQ compression amplification (post-VQ / pre-VQ): "
-        f"{amplification_ratio:.2f}x"
+        f"Plug-in / raw KSG ratio: {plugin_over_ksg:.2f}x"
     )
-    print(
-        "  -> discrete codes carry ~"
-        f"{amplification_ratio:.1f}x more shared-information fraction"
-    )
-    print("     than the continuous pre-VQ embeddings.")
+    print("  -> raw KSG fails here; this is not a quantisation effect")
+    print("     (ADR-0001, amended 2026-12-22).")
     print()
     print(f"Output: {args.out}")
 
