@@ -13,9 +13,8 @@ Reported per seed, all in nats:
     Standardising is invertible, so it leaves the true MI unchanged;
   - what the codes share: I(code; input cluster), I(codes | cluster);
   - held-out task accuracy from the cluster alone and from each code,
-    the floor against which round-trip accuracies should be read;
-  - for each seed of transmission_full_protocol.json, the exact accuracy
-    reachable from the cluster alone, and whether each path exceeds it.
+    the floor against which round-trip accuracies should be read
+    (see check_transmission_independent_eval.py for Test (12)).
 
 Known-answer control: K well-separated Gaussian clusters with noise
 independent between X and Y, so that I(X; Y) = log K, at equal scales
@@ -34,7 +33,6 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.distance import cdist
 from scipy.special import digamma
-from scipy.stats import binomtest
 
 from nerve_wml.methodology.mi_estimators import (
     entropy_discrete,
@@ -74,7 +72,7 @@ def lookup_accuracy(symbols, labels) -> float:
 
 
 def exact_cluster_floor(seed: int) -> float:
-    """Best accuracy when only the input cluster is known.
+    """Maximum population accuracy when only the input cluster is known.
 
     The label adds one XOR bit: whether isotropic noise falls on the same
     side of two hyperplanes, which has probability 1 - angle / pi whatever
@@ -85,42 +83,6 @@ def exact_cluster_floor(seed: int) -> float:
     cos = w1 @ w2 / (np.linalg.norm(w1) * np.linalg.norm(w2))
     angle = float(np.arccos(np.clip(cos, -1, 1)))
     return max(angle, np.pi - angle) / np.pi
-
-
-def transmission_vs_floor(path: Path) -> dict:
-    """Compare round-trip accuracies with the exact floor, seed by seed.
-
-    One-sided exact binomial tests, Bonferroni over seeds x 2 paths.
-    """
-    d = json.loads(path.read_text())
-    n = d["config"]["batch"]
-    level = 0.05 / (2 * len(d["rows"]))
-    rows = []
-    for r in d["rows"]:
-        floor = exact_cluster_floor(r["seed"])
-        row = {"seed": r["seed"], "floor": floor,
-               "acc_direct": r["a"]["acc_direct"]}
-        for key in ("a", "c"):
-            acc = r[key]["acc_roundtrip"]
-            row[f"acc_{key}"] = acc
-            row[f"p_above_floor_{key}"] = float(binomtest(
-                round(acc * n), n, floor, alternative="greater").pvalue)
-        rows.append(row)
-    out = {
-        "n_eval": n, "bonferroni_level": level,
-        "floor_mean": float(np.mean([r["floor"] for r in rows])),
-        "acc_direct_mean": float(np.mean([r["acc_direct"] for r in rows])),
-    }
-    for key in ("a", "c"):
-        out[f"acc_{key}_mean"] = float(np.mean([r[f"acc_{key}"] for r in rows]))
-        out[f"seeds_above_floor_{key}"] = [
-            r["seed"] for r in rows if r[f"p_above_floor_{key}"] < level]
-        out[f"n_seeds_below_floor_{key}"] = sum(
-            r[f"acc_{key}"] < r["floor"] for r in rows)
-        out[f"min_p_above_floor_{key}"] = min(
-            r[f"p_above_floor_{key}"] for r in rows)
-    out["rows"] = rows
-    return out
 
 
 def permute_within(b, cluster, rng):
@@ -182,8 +144,6 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--codes", type=Path,
                     default=Path("tests/golden/codes_mlp_lif.npz"))
-    ap.add_argument("--transmission", type=Path, default=Path(
-        "papers/paper1/figures/transmission_full_protocol.json"))
     ap.add_argument("--n-perm", type=int, default=99)
     ap.add_argument("--n-kraskov", type=int, default=2000)
     ap.add_argument("--out", type=Path,
@@ -241,9 +201,6 @@ def main() -> None:
     for c in controls:
         print(json.dumps(c))
 
-    transmission = transmission_vs_floor(args.transmission)
-    print(json.dumps({k: v for k, v in transmission.items() if k != "rows"}))
-
     summary = {
         "raw_ksg_below_code_mi_all_seeds": all(
             r["ksg_raw"]["nats"] < r["code_mi_nats"] for r in per_seed),
@@ -259,7 +216,6 @@ def main() -> None:
     print(json.dumps(summary))
     args.out.write_text(json.dumps(
         {"per_seed": per_seed, "cluster_controls": controls,
-         "transmission_vs_cluster_floor": transmission,
          "summary": summary}, indent=2) + "\n")
 
 
