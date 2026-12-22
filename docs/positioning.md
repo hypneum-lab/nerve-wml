@@ -44,10 +44,10 @@ directly test. Three concrete distinctions:
    64-code alphabet share a high fraction of their information
    (**post-VQ** MI/H ≈ 0.93, N=5000, bias-corrected, permutation p<0.01)
    — a statement at the output surface, where the protocol actually
-   lives. **Caveat (ADR-0001):** this is post-VQ; the **pre-VQ
-   continuous** KSG value is ≈0.10, i.e. the argmax quantisation
-   amplifies apparent shared information ~10×, so the figure must be
-   cited alongside the continuous value, not as bare "91–96 %".
+   lives. **Caveat (ADR-0001, amended 2026-12-22):** the shared
+   content is almost entirely the identity of the input cluster, which
+   both substrates see and are trained on, so the figure is not
+   evidence of a substrate-independent code beyond it.
 
 ## Empirical: CKA vs our MI/H
 
@@ -95,8 +95,9 @@ are related but not equivalent.
 The 4.3-percentage-point gap between CKA argmax one-hot (0.910) and
 MI/H (0.953) is small but consistent across seeds — the substrates
 use slightly permuted code spaces, not identical ones. A learned
-transducer (round-trip, cross-merge) would absorb this permutation,
-which is why those two metrics are even higher (0.99 and 0.97).
+transducer (round-trip, cross-merge) could absorb such a permutation,
+but the 0.99 and 0.97 reported there are accuracy ratios with a high
+cluster-only floor and are not comparable with MI/H.
 
 ## Conceptual: cross-merge vs knowledge distillation
 
@@ -241,8 +242,8 @@ alphabet (a protocol), not a continuous embedding.
 - **Wentworth, "Natural Abstractions" (alignmentforum, 2021)** —
   non-academic but widely discussed: posits that different cognitive
   systems trained on similar environments converge on similar
-  abstractions. Our **post-VQ** MI/H ≈ 0.93 (pre-VQ continuous ≈0.10,
-  ADR-0001) is consistent with this if read as empirical evidence,
+  abstractions. Our **post-VQ** MI/H ≈ 0.93 (almost entirely shared
+  input-cluster identity, ADR-0001) is consistent with this if read as empirical evidence,
   though the task distribution is synthetic/MNIST-only.
 - **Moschella et al. 2022, "Relative representations enable zero-shot
   latent space communication"** (ICLR 2023 notable top 5 %,
@@ -290,9 +291,9 @@ alphabet (a protocol), not a continuous embedding.
   codebook + per-edge transducers. Their claim is zero-shot
   stitchability of continuous embeddings; our claim is a **post-VQ**
   MI/H ≈ 0.93 of discrete code emissions (N=5000, bias-corrected,
-  p<0.01; **pre-VQ continuous KSG ≈ 0.10** — VQ amplifies ~10×, see
-  ADR-0001) and 97–99 % task-fidelity under cross-substrate
-  transducer. Both enable cross-architecture communication; neither
+  p<0.01; almost entirely shared input-cluster identity, see
+  ADR-0001) and 97–99 % task-accuracy ratios under cross-substrate
+  transducer (with a high cluster-only floor, see paper Test (2)). Both enable cross-architecture communication; neither
   subsumes the other.
 
 - **Nature Machine Intelligence 2025 editorial** "Are neural network
@@ -407,11 +408,11 @@ still trains the student.
    agnostic protocol. Scaling laws on representational similarity
    exist, but not in this exact "pool-size vs substrate gap"
    formulation.
-3. **The observation that code alignment is structural** — MI at
-   filler timesteps ≈ MI at trained timesteps in the temporal
-   experiment. Suggests substrates align before task pressure; this
-   is consistent with universal-representations but empirically
-   specific to our setup.
+3. *(Withdrawn 2026-12-22.)* An earlier version listed "code alignment
+   is structural", from MI at filler timesteps ≈ MI at trained
+   timesteps. Tokens share one distribution and no state is carried
+   between steps, so equal MI was expected; the test does not separate
+   alignment from task training.
 
 ### What is not new
 

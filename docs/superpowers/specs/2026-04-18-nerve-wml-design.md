@@ -618,7 +618,7 @@ The following scientific shortcuts were taken to ship gates P and W on schedule.
 
 - **Architecture scale orthogonality** — ADDED (2026-04-20, v1.2.0). At d_hidden=128 on HardFlowProxyTask, substrate gap AMPLIFIES to ~26 % median (3 seeds). LIF's spike expressivity scales with n_neurons. Arch scale and pool scale are orthogonal dimensions: pool compresses, arch amplifies. Claim B (MI/H > 0.50) survives even when accuracies diverge.
 
-- **Temporal streaming** — ADDED (2026-04-20, v1.2.0). `track_w/tasks/sequential.py` + `track_w/streaming_hooks.py`. SequentialFlowProxyTask (16-token sequence, label at t_b=13). MI/H = 0.72 at trained step, 0.71 at filler step. Code alignment is structural, not task-pressure-gated.
+- **Temporal streaming** — ADDED (2026-04-20, v1.2.0). `track_w/tasks/sequential.py` + `track_w/streaming_hooks.py`. SequentialFlowProxyTask (16-token sequence, label at t_b=13). MI/H = 0.72 at trained step, 0.71 at filler step. Code alignment is structural, not task-pressure-gated. *(Reading withdrawn 2026-12-22, see CHANGELOG erratum.)*
 
 - **MoonsTask (2nd distribution)** — ADDED (2026-04-20, v1.1.4). 2-class two-moons task. MI/H = 0.74 over 3 seeds. Claim B generalizes beyond HardFlowProxyTask.
 

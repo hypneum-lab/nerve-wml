@@ -1,0 +1,109 @@
+{
+  "per_seed": [
+    {
+      "seed": 0,
+      "code_mi_nats": 1.7793885362852526,
+      "h_a_nats": 1.7942146905445924,
+      "std_mlp_embedding": 1.0938203701077962,
+      "std_lif_embedding": 15.569690297257976,
+      "ksg_raw": {
+        "nats": 0.057778460679934085,
+        "null_max_nats": 0.00852132288113161,
+        "p_value": 0.01
+      },
+      "ksg_standardised": {
+        "nats": 1.96246160880525,
+        "null_max_nats": 0.03083543644640052,
+        "p_value": 0.01
+      },
+      "mi_mlp_code_cluster_nats": 1.7919057961602316,
+      "mi_lif_code_cluster_nats": 1.778534613293817,
+      "code_mi_given_cluster_nats": 0.0008539229914358447,
+      "code_mi_given_cluster_null_max_nats": 0.0010760338408279378,
+      "accuracy_cluster_only": 0.5228,
+      "accuracy_mlp_code": 0.5228,
+      "accuracy_lif_code": 0.612,
+      "input_match_max_residual": 1.1437609458653242e-05
+    },
+    {
+      "seed": 1,
+      "code_mi_nats": 1.758270867239241,
+      "h_a_nats": 1.7928691881985004,
+      "std_mlp_embedding": 1.179768307344257,
+      "std_lif_embedding": 11.63251375724377,
+      "ksg_raw": {
+        "nats": 0.1220005380379785,
+        "null_max_nats": 0.011677393520910684,
+        "p_value": 0.01
+      },
+      "ksg_standardised": {
+        "nats": 1.9704750853794302,
+        "null_max_nats": 0.03782141345340939,
+        "p_value": 0.01
+      },
+      "mi_mlp_code_cluster_nats": 1.7918156045427638,
+      "mi_lif_code_cluster_nats": 1.7580163068314618,
+      "code_mi_given_cluster_nats": 0.00025456040777877475,
+      "code_mi_given_cluster_null_max_nats": 0.00025456040777877475,
+      "accuracy_cluster_only": 0.5904,
+      "accuracy_mlp_code": 0.59,
+      "accuracy_lif_code": 0.624,
+      "input_match_max_residual": 7.694875897801268e-06
+    },
+    {
+      "seed": 2,
+      "code_mi_nats": 1.8240986065737166,
+      "h_a_nats": 2.221152235105828,
+      "std_mlp_embedding": 1.3738497547842858,
+      "std_lif_embedding": 13.573314191696264,
+      "ksg_raw": {
+        "nats": 0.4090516683023111,
+        "null_max_nats": 0.013822855783786281,
+        "p_value": 0.01
+      },
+      "ksg_standardised": {
+        "nats": 2.5993826977243195,
+        "null_max_nats": 0.03385228891596448,
+        "p_value": 0.01
+      },
+      "mi_mlp_code_cluster_nats": 1.7723837172146324,
+      "mi_lif_code_cluster_nats": 1.76231814195907,
+      "code_mi_given_cluster_nats": 0.07682407825673311,
+      "code_mi_given_cluster_null_max_nats": 0.004553413297240475,
+      "accuracy_cluster_only": 0.5244,
+      "accuracy_mlp_code": 0.61,
+      "accuracy_lif_code": 0.6512,
+      "input_match_max_residual": 1.258954888783137e-05
+    }
+  ],
+  "cluster_controls": [
+    {
+      "n_clusters": 1,
+      "y_scale": 1.0,
+      "true_mi_nats": 0.0,
+      "ksg_raw_nats": 0.004069070832048993,
+      "ksg_standardised_nats": 0.008431877510810537
+    },
+    {
+      "n_clusters": 6,
+      "y_scale": 1.0,
+      "true_mi_nats": 1.791759469228055,
+      "ksg_raw_nats": 1.8054837610431802,
+      "ksg_standardised_nats": 1.765615619464409
+    },
+    {
+      "n_clusters": 6,
+      "y_scale": 10.0,
+      "true_mi_nats": 1.791759469228055,
+      "ksg_raw_nats": 1.7924860033062213,
+      "ksg_standardised_nats": 1.7880628609205322
+    }
+  ],
+  "summary": {
+    "raw_ksg_below_code_mi_all_seeds": true,
+    "standardised_ksg_above_code_mi_all_seeds": true,
+    "cluster_controls_within_0.05_nats": true,
+    "n_perm": 99,
+    "n_kraskov": 2000
+  }
+}
