@@ -1,11 +1,13 @@
 """Per-nerve soft transducer mapping src local code → dst local code.
 
 See spec §4.3. Each row of the 64×64 logits matrix is a distribution over
-possible target codes. Gumbel-softmax during training, argmax at inference.
+possible target codes. Gumbel-softmax during training, argmax at inference:
+the hard path SAMPLES its dst codes in training mode (the PyTorch default)
+and takes the deterministic argmax after ``.eval()``.
 
 Gating variants (issue #5, v1.4.0):
-    HARD (default, backward-compatible): forward returns [B] long dst codes
-    via argmax. The gradient path is broken at argmax — this is the
+    HARD (default, backward-compatible): forward returns [B] long dst codes.
+    The gradient path is broken at argmax — this is the
     canonical v0.3 bouba_sens B-3-PASS behavior and must not change.
     GUMBEL_SOFTMAX (opt-in): forward returns [B, alphabet_size] soft
     distribution (differentiable, sum to 1 per row). Consumers that want
@@ -46,15 +48,15 @@ class Transducer(nn.Module):
         near uniform and avoid premature collapse.
     gating
         :class:`TransducerGating` mode. ``HARD`` (default) preserves the
-        pre-v1.4 behavior: argmax in ``forward`` returns integer dst
-        codes and the gradient path is broken. ``GUMBEL_SOFTMAX`` makes
+        pre-v1.4 behavior: ``forward`` returns integer dst codes and the
+        gradient path is broken. ``GUMBEL_SOFTMAX`` makes
         ``forward`` return the differentiable soft distribution so
         downstream consumers can keep gradient flow through the code
         axis (issue #5).
     gumbel_tau
-        Temperature for Gumbel-softmax. Only read when
-        ``gating == GUMBEL_SOFTMAX`` (or when ``forward`` is called with
-        ``hard=False`` explicitly). Low values sharpen toward the hard
+        Temperature for Gumbel-softmax. Read whenever noise is drawn: on the
+        soft path, and on the hard path in training mode. Ignored by the
+        eval-mode argmax. Low values sharpen toward the hard
         argmax; high values smooth toward uniform.
     """
 
@@ -88,17 +90,18 @@ class Transducer(nn.Module):
             ``[B]`` long tensor of src code indices.
         hard
             Per-call override of the gating mode. When ``None`` (default)
-            the instance's ``self.gating`` decides: ``HARD`` → argmax path,
+            the instance's ``self.gating`` decides: ``HARD`` → hard path,
             ``GUMBEL_SOFTMAX`` → soft distribution path. Pass ``True`` /
             ``False`` explicitly to force one path regardless of gating.
         tau
-            Per-call override of ``self.gumbel_tau``. Only used on the
-            soft path.
+            Per-call override of ``self.gumbel_tau``. Ignored by the
+            eval-mode argmax.
 
         Returns
         -------
         Tensor
-            ``[B]`` long (argmax) on the hard path, or
+            ``[B]`` long on the hard path: codes sampled with Gumbel noise in
+            training mode, argmax of the logits in eval mode (no RNG use); or
             ``[B, alphabet_size]`` float (differentiable distribution,
             ``sum == 1`` per row) on the soft path.
         """
@@ -108,6 +111,8 @@ class Transducer(nn.Module):
             effective_hard = self.gating == TransducerGating.HARD
         else:
             effective_hard = bool(hard)
+        if effective_hard and not self.training:
+            return row_logits.argmax(dim=-1)
         y = F.gumbel_softmax(row_logits, tau=effective_tau, hard=effective_hard)
         if effective_hard:
             return y.argmax(dim=-1)

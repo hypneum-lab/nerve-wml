@@ -52,3 +52,9 @@ def test_no_resize_copies_logits_as_is():
     new_t = resize_transducer(t)
     assert new_t.logits.shape == t.logits.shape
     assert torch.allclose(new_t.logits.data, t.logits.data)
+
+
+def test_resize_keeps_train_or_eval_mode():
+    t = Transducer(alphabet_size=8)
+    assert resize_transducer(t).training
+    assert not resize_transducer(t.eval()).training
