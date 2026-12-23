@@ -37,8 +37,8 @@ uv run mypy nerve_core track_p track_w nerve_wml harness
 
 - `nerve_core/` — shared contracts: Neuroletter, Nerve/WML Protocol, invariants N-1..N-5 / W-1..W-4. Load-bearing.
 - `track_p/` — protocol simulator (`SimNerve`, VQ, transducer, router).
-- `track_w/` — WML lab (`MockNerve`, `MlpWML`, `LifWML` — future).
-- `bridge/` — merge trainer (future).
+- `track_w/` — WML lab (`MockNerve` and six WML substrates, including `MlpWML` and `LifWML`).
+- `bridge/` — merge trainer, `SimNerveAdapter`, dream bridge, LLM advisor.
 - `interpret/` — MNE-backed interpretability (separate extra, do not import unconditionally).
 - `neuromorphic/` — Norse/LIF substrates.
 - `harness/` — eval harness, run registry, matrix config.
