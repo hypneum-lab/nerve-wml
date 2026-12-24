@@ -366,8 +366,9 @@ is symmetric around 0 at every N (sign-rate ≈ coin-flip; null CI includes 0).
 Real edge is **2.7×–5.4×** the null mean |edge| at pool scale (N=16: 5.4×;
 N=32: 2.7×; N=64: 4.4×). **N=2 caveat:** fat right tail in the null means a
 single seed's edge can be matched by init luck (`real_edge_exceeds_null_p95=False`);
-effect is cleanest at pool scale (N≥16) where the null collapses (~0.002–0.004)
-and `real_ci_lo_above_null_p95` holds. Compute: x86 Linux CPU (cross-arch
+effect is cleanest at pool scale (N≥16) where the null collapses (~0.002–0.004).
+`real_ci_lo_above_null_p95` holds at N=16 and N=64; it is `false` at N=32 and
+N=2 (corrected 2026-12-24: this entry said it held for all N≥16). Compute: x86 Linux CPU (cross-arch
 replication of macM1 origin). Not a GPU result.
 
 ### Documentation
