@@ -1,6 +1,7 @@
 # N10-D — causal use of message on the symmetric twin (L0 draft)
 
-**Status:** L0 DRAFT on a branch, in a draft PR. Not merged, not tagged, no run made.
+**Status:** L0 DRAFT, merged into `master` by PR #131 (2026-11-08). Not frozen, not
+tagged, no run made.
 It binds nothing. The open "TBD by PI" items TBD-11, TBD-15, TBD-16 and TBD-17 block
 the freeze (hypneum-prereg); they are listed in section 11.
 **Version:** v2 (2026-11-08), supersedes v1 (NH-96) after the blind contradictor
