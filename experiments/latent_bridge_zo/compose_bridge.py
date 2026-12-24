@@ -40,6 +40,10 @@ SITE_DEFINITIONS = {
     "receiver_slots": "Targets use the two colour tokens. Replacement indexes the two "
     "corresponding unknown tokens in the filler carrier.",
 }
+NOUN_PAIR_READING_NOTE = (
+    "The held_out_noun_pairs inner folds withhold both orders of the validation noun pair "
+    "from the inner fit and score forward contexts only."
+)
 READING_NOTES = [
     "0.25 is the floor set by label rotation for a receiver that prefers any single label; "
     "do not assume that label is A. The no-message label counts, modal label and its share "
@@ -58,6 +62,10 @@ READING_NOTES = [
     "The seen-pairs two-slot S11 to R0 threshold of 0.80 is provisional, not validated "
     "by the PI. Record it per query. The fitted receiver-to-receiver R0 control requires "
     "0.95 per query. Donor-follow uses all rows, including unavailable donor colours.",
+    "A grid-edge selection with edge_saturated true is treated as bracketed: "
+    "the neighbouring criterion differs by less than 0.01 nat per row for game "
+    "selection, or 0.01 in normalised error for reconstruction selection.",
+    NOUN_PAIR_READING_NOTE,
 ]
 OUTCOME_GUIDE = {
     "two_slot_high": "Expected positional binding plus lexical colour.",
@@ -69,11 +77,32 @@ OUTCOME_GUIDE = {
     "seen_high_held_out_low": "Consistent with a conjunctive, non-factorised code.",
     "both_low": "Bindings are not transmitted by this ridge map at this block with this graft.",
     "object_indexed": "End or second-colour intact high on reversed rows of held-out pairs, "
-    "with two_slot_positional low there: an object-indexed colour code is linearly decodable "
-    "from that sender state.",
-    "positional_only": "High on forward rows, low on reversed rows with high other_present_rate: "
-    "a positional (order) code.",
+    "with two_slot_positional low on query 0 of reversed rows: an object-indexed colour "
+    "code is linearly decodable from that sender state.",
+    "positional_only": "High on forward rows, low on query 0 of reversed rows with high "
+    "other_present_rate: a positional (order) code.",
+    "cross_order_object": "With one fitted order, high intact accuracy at both queries of "
+    "the other order supports an object-indexed code. Aligned two_slot should pass.",
+    "cross_order_positional": "With one fitted order, two_slot_positional is aligned "
+    "with the fitted order and is the known-bad control on the other order. "
+    "Swapped answers at both queries of the other order support a positional code. "
+    "Intermediate swap rates suggest a mixture. Floor accuracy without swaps leaves "
+    "the question open because the code may be order-specific.",
+    "template_transfer": "High intact accuracy in held_out_templates supports transfer "
+    "across sentence templates. Floor accuracy suggests a template-specific or "
+    "template-by-order code. Compare with seen_pairs.",
+    "held_out_noun_pairs": "Only forward rows are readable: on reversed rows nothing "
+    "in the sender sentence identifies which noun occupies receiver slot 0 for an unseen "
+    "noun pair. Read forward and reversed rows separately.",
 }
+SEED_DEPENDENCE = (
+    "The outer folds of held_out_pairs*, held_out_templates, held_out_noun_pairs "
+    "and seen_pairs* are fixed. Seeds change queries, candidates and donors, "
+    "and the inner context folds of seen_pairs* (shared across fitted orders). "
+    "For a given cell and fold, when fits select the same alpha, the fitted map "
+    "is the same across seeds. Seeds share source states and are not replications."
+)
+ALPHA_CURVE_NOTE = "Outer-set diagnostic, not used for selection."
 
 
 @dataclass(frozen=True)
@@ -91,6 +120,11 @@ class Config:
     game_alphas: tuple[float, ...] = ridge.GAME_ALPHAS
     noun_orders: str = "fixed"
     receiver_blocks: tuple[int, ...] | None = None
+    sender_blocks: tuple[int, ...] | None = None
+    fit_orders: tuple[str, ...] = ()
+    context_holdout: tuple[str, ...] = ()
+    mean_only_control: bool = False
+    test_alpha_curve: bool = False
 
     @property
     def base_contexts(self):
@@ -106,6 +140,8 @@ class Config:
 
     @property
     def sender_layers(self):
+        if self.sender_blocks is not None:
+            return self.sender_blocks
         return (11,) if self.smoke else (11, 17, 21)
 
     @property
@@ -118,6 +154,22 @@ class Config:
         ridge.validate_game_alphas(self.game_alphas)
         if self.noun_orders not in ("fixed", "both"):
             raise ValueError("Expected noun_orders fixed or both")
+        if self.sender_blocks is not None and (
+            not self.sender_blocks
+            or not set(self.sender_blocks) <= {11, 17, 21}
+            or len(set(self.sender_blocks)) != len(self.sender_blocks)
+        ):
+            raise ValueError("Expected distinct sender blocks from 11, 17, 21")
+        if not set(self.fit_orders) <= {"forward", "reversed"} or len(set(self.fit_orders)) != len(
+            self.fit_orders
+        ):
+            raise ValueError("Expected distinct fit orders forward or reversed")
+        if self.fit_orders and self.noun_orders != "both":
+            raise ValueError("Fit orders require noun_orders both")
+        if not set(self.context_holdout) <= {"template", "noun_pair"} or len(
+            set(self.context_holdout)
+        ) != len(self.context_holdout):
+            raise ValueError("Expected distinct context holdouts template or noun_pair")
         if self.receiver_blocks is not None and (
             0 not in self.receiver_blocks
             or min(self.receiver_blocks) < 0
@@ -216,7 +268,56 @@ def splits(config, seed):
             for part in ridge.name_folds(train_base, rng, min(len(train_base), ridge.INNER_FOLDS))
         ),
     )
+    for order in config.fit_orders:
+        fitted = (
+            contexts[: config.base_contexts]
+            if order == "forward"
+            else contexts[config.base_contexts :]
+        )
+        for f in range(1, 6):
+            result[f"held_out_pairs_fit_{order}", f] = replace(
+                result["held_out_pairs", f], train_templates=fitted
+            )
+        seen = result["seen_pairs", 0]
+        result[f"seen_pairs_fit_{order}", 0] = replace(
+            seen,
+            train_templates=tuple(c for c in seen.train_templates if c in fitted),
+            inner_validation_templates=tuple(
+                tuple(c for c in part if c in fitted) for part in seen.inner_validation_templates
+            ),
+        )
+    for holdout in config.context_holdout:
+        regime = {"template": "held_out_templates", "noun_pair": "held_out_noun_pairs"}[holdout]
+        factors = tuple(
+            (base // 4 + base % 4) % 4 if holdout == "template" else base % 4
+            for base in base_contexts
+        )
+        groups = tuple(
+            expand(tuple(base for base in base_contexts if factors[base] == f))
+            for f in range(4)
+        )
+        for f, test in enumerate(groups):
+            result[regime, f] = ridge.Split(
+                pairs,
+                pairs,
+                tuple(c for c in contexts if c not in test),
+                test,
+                (),
+                tuple(
+                    tuple(c for c in part if holdout == "template" or c < config.base_contexts)
+                    for part in groups
+                    if part != test
+                ),
+            )
     return result
+
+
+def fit_order(config, regime):
+    if regime is None:
+        return None
+    if "_fit_" in regime:
+        return regime.rsplit("_fit_", 1)[1]
+    return "both" if config.noun_orders == "both" else "forward"
 
 
 def axes(config, key, split):
@@ -233,7 +334,7 @@ def axes(config, key, split):
     # ridge.inner_partitions requires disjoint names AND templates; the outer
     # test product is never an argument to inner CV.
     inner = replace(split, test_names=(), test_templates=())
-    if regime == "held_out_pairs":
+    if regime.startswith("held_out_pairs"):
         if (
             inner.inner_validation_templates
             or inner.inner_validation_names != expected.inner_validation_names
@@ -241,12 +342,35 @@ def axes(config, key, split):
             raise RuntimeError("Inner folds must partition training pairs by offset")
     elif inner.inner_validation_names or not all(inner.inner_validation_templates):
         raise RuntimeError("Inner folds must partition training contexts")
-    elif config.noun_orders == "both" and any(
-        {c for c in part if c < config.base_contexts}
-        != {c - config.base_contexts for c in part if c >= config.base_contexts}
-        for part in inner.inner_validation_templates
+    elif (
+        config.noun_orders == "both"
+        and fit_order(config, regime) == "both"
+        and regime != "held_out_noun_pairs"
+        and any(
+            {c for c in part if c < config.base_contexts}
+            != {c - config.base_contexts for c in part if c >= config.base_contexts}
+            for part in inner.inner_validation_templates
+        )
     ):
         raise RuntimeError("Inner folds must keep both orders of each base context together")
+    if regime in ("held_out_templates", "held_out_noun_pairs") and (
+        inner.inner_validation_templates != expected.inner_validation_templates
+    ):
+        raise RuntimeError("Inner folds must partition contexts by the held-out factor")
+    if regime == "held_out_noun_pairs" and config.noun_orders == "both":
+        # Withhold the entire noun pair from the inner fit,
+        # but score only readable forward contexts.
+        inner = replace(
+            inner,
+            inner_validation_templates=tuple(
+                part + tuple(c + config.base_contexts for c in part)
+                for part in inner.inner_validation_templates
+            ),
+        )
+        return [
+            (train, tc, valid, tuple(c for c in vc if c < config.base_contexts))
+            for train, tc, valid, vc in ridge.inner_partitions(inner)
+        ]
     return list(ridge.inner_partitions(inner))
 
 
@@ -281,20 +405,36 @@ def planned_forwards(config):
         4 + len(config.target_layers) + int(config.noun_orders == "both")
     ) * ceil(60 * n / b)
     per_fold = {}
+    outer_batches = 0
     for key, split in splits(config, 0).items():
         inner = sum(ceil(2 * len(v) * len(c) / b) for _, _, v, c in axes(config, key, split))
         outer = ceil(2 * len(split.test_names) * len(split.test_templates) / b)
         per_fold[key] = len(config.game_alphas) * inner + len(CONDITIONS) * outer
+        outer_batches += outer
     cells = len(config.sources) * len(config.sender_layers) * len(config.target_layers)
     per_cell = sum(per_fold.values())
     self_control = ceil(2 * 30 * len(splits(config, 0)["seen_pairs", 0].test_templates) / b)
-    per_seed = controls + self_control + cells * per_cell
+    mean_only = outer_batches * len(config.target_layers) if config.mean_only_control else 0
+    alpha_curve = (
+        outer_batches
+        * (len(config.game_alphas) - 1)
+        * len(config.sender_layers)
+        * len(config.target_layers)
+        if config.test_alpha_curve
+        else 0
+    )
+    seen_fold = per_fold["seen_pairs", 0]
+    matrix = cells * per_cell - seen_fold + mean_only + alpha_curve
+    per_seed = controls + self_control + seen_fold + matrix
     return dict(
         preflight=controls,
         receiver_to_receiver=self_control,
         per_cell=per_cell,
-        seen_fold=per_fold["seen_pairs", 0],
+        seen_fold=seen_fold,
         held_out_fold=per_fold["held_out_pairs", 1],
+        matrix=matrix,
+        mean_only=mean_only,
+        test_alpha_curve=alpha_curve,
         cells=cells,
         per_seed=per_seed,
         total=len(config.seeds) * per_seed,
@@ -537,6 +677,7 @@ def write_rows(output, metadata, condition, logits, rows, donor_ids=None, items=
             context=p.group,
             nouns=p.nouns,
             sender_order=sender_order(p, config),
+            fit_order=fit_order(config, metadata.get("regime")),
             sender_nouns=sender_nouns,
             receiver_nouns=sender_nouns if condition == "full_text_sender_order" else p.nouns,
             template=p.template,
@@ -726,11 +867,26 @@ def ridge_path(x, y, train, valid, game_alphas=ridge.GAME_ALPHAS):
     ]
 
 
-def select_game_lambda(receiver, parts, layer, inner_games, game_alphas=ridge.GAME_ALPHAS):
+def select_game_lambda(
+    receiver, parts, layer, inner_games, game_alphas=ridge.GAME_ALPHAS, *, config=None
+):
     """T3 adapter of ridge.select_game_lambda with a two-position inner game."""
     logp = np.zeros(len(game_alphas))
     error = np.zeros_like(logp)
     count = 0
+    by_order = (
+        config is not None
+        and config.noun_orders == "both"
+        and len({
+            sender_order(row.profile, config)
+            for _, validation in inner_games
+            for row in validation.rows
+        }) == 2
+    )
+    order_logp = defaultdict(lambda: np.zeros_like(logp))
+    order_error = defaultdict(lambda: np.zeros_like(error))
+    order_count = defaultdict(int)
+    order_folds = defaultdict(int)
     for train, validation in inner_games:
         paths = [ridge_path(x, y, train, validation.ids, game_alphas) for x, y in parts]
         truth = torch.cat([y[validation.ids] for _, y in parts], dim=1).double()
@@ -738,25 +894,70 @@ def select_game_lambda(receiver, parts, layer, inner_games, game_alphas=ridge.GA
         denominator = float((truth - centre).square().sum())
         if denominator <= 0:
             raise RuntimeError("Undefined centred validation target error")
+        groups = order_indices(config, validation.rows) if by_order else {}
+        profile_groups = order_indices(config, validation.rows[::2]) if by_order else {}
+        order_denominators = {
+            order: float((truth[idx] - centre).square().sum())
+            for order, idx in profile_groups.items()
+        }
         for i, pieces in enumerate(zip(*paths, strict=True)):
             vector = torch.cat(pieces, dim=1)
             logits = score(receiver, validation, layer, vector)
-            logp[i] += float(ridge.row_metrics(logits, validation.rows)[2].sum())
+            row_logp = ridge.row_metrics(logits, validation.rows)[2]
+            logp[i] += float(row_logp.sum())
             error[i] += float((truth - vector).square().sum()) / denominator
+            for order, idx in groups.items():
+                order_logp[order][i] += float(row_logp[idx].sum())
+                if order_denominators[order] > 0:
+                    profile_idx = profile_groups[order]
+                    order_error[order][i] += (
+                        float((truth[profile_idx] - vector[profile_idx]).square().sum())
+                        / order_denominators[order]
+                    )
+        for order, idx in groups.items():
+            order_count[order] += len(idx)
+            order_folds[order] += int(order_denominators[order] > 0)
         count += len(validation.rows)
 
     def selection(values, maximize):
         i = int(values.argmax() if maximize else values.argmin())
+        edge = i in (0, len(values) - 1)
+        # Compare neighbouring values in the criterion's own units:
+        # mean log probability (nat per row) or normalised reconstruction error.
+        saturated = (
+            edge and len(values) > 1 and abs(values[i] - values[1 if i == 0 else i - 1]) < 0.01
+        )
         return dict(
             alpha=game_alphas[i],
-            grid_edge=i in (0, len(values) - 1),
+            grid_edge=edge,
+            edge_saturated=bool(saturated),
             **ridge.criterion_report(game_alphas, values.tolist(), maximize=maximize),
         )
 
-    return dict(
+    result = dict(
         game=selection(logp / count, True),
         reconstruction=selection(np.sqrt(error / len(inner_games)), False),
     )
+    if by_order:
+        result["game"]["inner_criterion_by_alpha_by_sender_order"] = {
+            order: dict(
+                zip(map(str, game_alphas), (values / order_count[order]).tolist(), strict=True)
+            )
+            for order, values in order_logp.items()
+        }
+        result["reconstruction"]["inner_criterion_by_alpha_by_sender_order"] = {
+            order: dict(
+                zip(
+                    map(str, game_alphas),
+                    np.sqrt(order_error[order] / order_folds[order]).tolist()
+                    if order_folds[order]
+                    else [None] * len(game_alphas),
+                    strict=True,
+                )
+            )
+            for order in order_logp
+        }
+    return result
 
 
 def fit_predict(parts, train, alpha):
@@ -769,10 +970,10 @@ def fit_predict(parts, train, alpha):
     return torch.cat(predictions, dim=1), penalties
 
 
-def prepare_games(config, receiver, rows, seed, tokens, regimes=("held_out_pairs", "seen_pairs")):
+def prepare_games(config, receiver, rows, seed, tokens, regimes=None):
     games = {}
     for key, split in splits(config, seed).items():
-        if key[0] not in regimes:
+        if regimes is not None and key[0] not in regimes:
             continue
         partitions = axes(config, key, split)
         inner = []
@@ -794,6 +995,36 @@ def prepare_games(config, receiver, rows, seed, tokens, regimes=("held_out_pairs
     return games
 
 
+def measure_mean_only(receiver, targets, baseline, games, seed, output, config):
+    results = {}
+    for rl, y in targets.items():
+        pools = defaultdict(list)
+        rows = defaultdict(list)
+        for (regime, fold), (train, _, outer) in games.items():
+            mean = y[train].double().mean(0).to(y.dtype)
+            logits = score(receiver, outer, rl, mean.expand(len(outer.ids), -1))
+            pools[regime].append(logits)
+            rows[regime].extend(outer.rows)
+            write_rows(
+                output,
+                dict(seed=seed, receiver_block=rl, regime=regime, fold=fold),
+                "mean_only",
+                logits,
+                outer.rows,
+                config=config,
+            )
+        results[rl] = {
+            regime: summary(
+                torch.cat(pool),
+                rows[regime],
+                baseline[[2 * q.profile.id + q.object_index for q in rows[regime]]],
+                config=config,
+            )
+            for regime, pool in pools.items()
+        }
+    return results
+
+
 def measure_cell(
     receiver,
     items,
@@ -812,15 +1043,39 @@ def measure_cell(
     parts = components(source, sl, bank, targets[rl], config)
     results = {}
     metadata = dict(seed=report["seed"], source=source, sender_block=sl, receiver_block=rl)
-    for regime in sorted({key[0] for key in games}, reverse=True):
+    regimes = dict.fromkeys(key[0] for key in games)
+    for regime in sorted(regimes, key=lambda r: {"seen_pairs": 0, "held_out_pairs": 1}.get(r, 2)):
+        fitted_order = fit_order(config, regime)
+        held_out_pairs = regime.startswith("held_out_pairs")
+        single_order_fit = regime.startswith("held_out_pairs_fit_")
+        context_holdout = regime in ("held_out_templates", "held_out_noun_pairs")
+        seen_context_holdout = regime.startswith("seen_pairs_fit_") or (
+            regime == "seen_pairs"
+            and (
+                config.noun_orders == "both"
+                or config.sender_blocks is not None
+                or config.fit_orders
+                or config.context_holdout
+                or config.mean_only_control
+                or config.test_alpha_curve
+            )
+        )
+        regime_parts = parts
+        if source == "two_slot_positional" and fitted_order == "reversed":
+            # Match receiver slots to the mention order used for fitting.
+            regime_parts = [(parts[1][0], parts[0][1]), (parts[0][0], parts[1][1])]
         pool = defaultdict(list)
+        curve = defaultdict(list)
         all_rows, selections = [], []
         swap_strata = defaultdict(list)
         for (name, f), (train, inner, outer) in games.items():
             if name != regime:
                 continue
-            selection = select_game_lambda(receiver, parts, rl, inner, config.game_alphas)
-            vectors, penalties = fit_predict(parts, train, selection["game"]["alpha"])
+            selection = select_game_lambda(
+                receiver, regime_parts, rl, inner, config.game_alphas, config=config
+            )
+            selected_alpha = selection["game"]["alpha"]
+            vectors, penalties = fit_predict(regime_parts, train, selected_alpha)
             selections.append(dict(fold=f, penalties=penalties, **selection))
             ids = outer.ids.tolist()
             for condition, mapping in donors.items():
@@ -837,10 +1092,26 @@ def measure_cell(
                     items,
                     config=config,
                 )
+            if config.test_alpha_curve and source == END:
+                for alpha in config.game_alphas:
+                    if alpha == selected_alpha:
+                        logits = pool["intact"][-1]
+                    else:
+                        prediction, _ = fit_predict(regime_parts, train, alpha)
+                        logits = score(receiver, outer, rl, prediction[outer.ids])
+                    curve[alpha].append(logits)
             pool["no_message"].append(baseline[[2 * i + o for i in ids for o in range(2)]])
-            if regime == "held_out_pairs":
-                status = "out_of_sample" if f == 3 else "in_sample"
-                swap_strata[status].extend(range(len(all_rows), len(all_rows) + len(outer.rows)))
+            if seen_context_holdout:
+                swap_strata["out_of_sample"].extend(
+                    range(len(all_rows), len(all_rows) + len(outer.rows))
+                )
+            elif held_out_pairs:
+                for i, row in enumerate(outer.rows, start=len(all_rows)):
+                    outside_fit = f == 3 or (
+                        single_order_fit and sender_order(row.profile, config) != fitted_order
+                    )
+                    status = "out_of_sample" if outside_fit else "in_sample"
+                    swap_strata[status].append(i)
             all_rows.extend(outer.rows)
         pool = {k: torch.cat(v) for k, v in pool.items()}
         conditions = {
@@ -856,9 +1127,21 @@ def measure_cell(
                 swapped=condition == "swapped",
                 config=config,
             )
-            if condition.startswith("single_change") and regime == "held_out_pairs":
-                conditions[condition]["donor_fit_status"] = "in_sample"
-        if regime == "held_out_pairs":
+            if context_holdout and (
+                condition == "swapped" or condition.startswith("single_change")
+            ):
+                conditions[condition]["donor_fit_status"] = "out_of_sample"
+            elif condition.startswith("single_change"):
+                if seen_context_holdout:
+                    conditions[condition]["donor_fit_status"] = "out_of_sample"
+                elif single_order_fit:
+                    for order, stats in conditions[condition]["by_sender_order"].items():
+                        stats["donor_fit_status"] = (
+                            "in_sample" if order == fitted_order else "out_of_sample_other_order"
+                        )
+                elif held_out_pairs:
+                    conditions[condition]["donor_fit_status"] = "in_sample"
+        if swap_strata:
             strata = {}
             for status, idx in swap_strata.items():
                 rows = [all_rows[i] for i in idx]
@@ -891,10 +1174,19 @@ def measure_cell(
             for order, idx in order_indices(config, all_rows).items()
         }
         results[regime] = dict(
+            fit_order=fitted_order,
             conditions=conditions,
             selections=selections,
             paired=comparisons,
         )
+        if curve:
+            summaries = {}
+            for alpha, chunks in curve.items():
+                logits = torch.cat(chunks)
+                stats = summary(logits, all_rows, pool["no_message"], config=config)
+                donor_follow(stats, logits, all_rows, donors["intact"], items, config=config)
+                summaries[str(alpha)] = stats
+            results[regime].update(intact_by_alpha=summaries, intact_by_alpha_note=ALPHA_CURVE_NOTE)
     return dict(**metadata, regimes=results)
 
 
@@ -942,19 +1234,30 @@ def run_compose_bridge(config, receiver, sender):
     config.validate()
     require_new_outputs(config)
     plan = planned_forwards(config)
+    curve_per_cell = plan["test_alpha_curve"] // (
+        len(config.sender_layers) * len(config.target_layers)
+    )
     result = dict(
         complete=False,
         config=asdict(config),
         game_alpha_grid=config.game_alphas,
         noun_orders=config.noun_orders,
+        seed_dependence=SEED_DEPENDENCE,
         planned_forwards=plan,
         site_definitions=SITE_DEFINITIONS,
-        reading_notes=READING_NOTES,
+        reading_notes=[
+            note.replace("S11 to R0", "first sender block to R0")
+            if config.sender_blocks is not None
+            else note
+            for note in READING_NOTES
+            if note != NOUN_PAIR_READING_NOTE or "noun_pair" in config.context_holdout
+        ],
         outcome_guide=OUTCOME_GUIDE,
         code_sha256=twoobj.code_sha256(),
         colours=COLOURS,
         ordered_pair_index=[[COLOURS[a], COLOURS[b]] for a, b in PAIRS],
         sender_blocks=config.sender_layers,
+        seen_pairs_two_slot_sender_block=config.sender_layers[0],
         receiver_blocks=config.target_layers,
         control_thresholds=dict(
             native_and_text_min=twoobj.CONTROL_THRESHOLD,
@@ -995,6 +1298,7 @@ def run_compose_bridge(config, receiver, sender):
                 complete=False,
                 cells=[],
                 planned_forwards=plan["per_seed"],
+                batched_forwards_by_phase={},
                 splits=[
                     dict(regime=k, fold=f, **asdict(s))
                     for (k, f), s in splits(config, seed).items()
@@ -1010,6 +1314,7 @@ def run_compose_bridge(config, receiver, sender):
                 raise
             finally:
                 report["batched_forwards"] = count - start
+                report["batched_forwards_by_phase"]["preflight"] = count - start
                 checkpoint(config, report)
         # Gate all seeds on the receiver fit, then record cross-model transfer for
         # all seeds before spending forwards on the held-out matrix.
@@ -1019,9 +1324,7 @@ def run_compose_bridge(config, receiver, sender):
                 bank, targets, baseline = states[seed]
                 start, previous = count, report["batched_forwards"]
                 try:
-                    regimes = (
-                        ("seen_pairs",) if phase != "matrix" else ("seen_pairs", "held_out_pairs")
-                    )
+                    regimes = ("seen_pairs",) if phase != "matrix" else None
                     games = prepare_games(
                         config, receiver, queries(items, seed), seed, tokens[1], regimes
                     )
@@ -1035,15 +1338,22 @@ def run_compose_bridge(config, receiver, sender):
                         if any(q["accuracy"] < SELF_MIN for q in control["per_query"]):
                             raise RuntimeError("Blocking receiver_to_receiver known-good failed")
                         continue
+                    mean_controls = {}
+                    if phase == "matrix" and config.mean_only_control:
+                        mean_controls = measure_mean_only(
+                            receiver, targets, baseline, games, seed, output, config
+                        )
+                        verify(count - start, plan["mean_only"])
                     donors = donor_maps(config, seed)
                     cells = product(config.sources, config.sender_layers, config.target_layers)
                     for source, sl, rl in cells:
-                        first = (source, sl, rl) == ("two_slot", 11, 0)
+                        first = (source, sl, rl) == ("two_slot", config.sender_layers[0], 0)
                         if phase == "seen" and not first:
                             continue
                         selected = games
                         if first and phase == "matrix":
-                            selected = {k: v for k, v in games.items() if k[0] == "held_out_pairs"}
+                            selected = {k: v for k, v in games.items() if k[0] != "seen_pairs"}
+                        cell_start = count
                         cell = measure_cell(
                             receiver,
                             items,
@@ -1059,10 +1369,19 @@ def run_compose_bridge(config, receiver, sender):
                             output,
                             config,
                         )
+                        if phase == "matrix":
+                            expected = plan["per_cell"] - (plan["seen_fold"] if first else 0)
+                            if source == END:
+                                expected += curve_per_cell
+                            verify(count - cell_start, expected)
                         if first and phase == "matrix":
                             report["cells"][0]["regimes"].update(cell["regimes"])
+                            cell = report["cells"][0]
                         else:
                             report["cells"].append(cell)
+                        if mean_controls:
+                            for regime, stats in cell["regimes"].items():
+                                stats["conditions"]["mean_only"] = mean_controls[rl][regime]
                         if phase == "seen":
                             intact = cell["regimes"]["seen_pairs"]["conditions"]["intact"]
                             report["seen_pairs_two_slot_at_least_0_80"] = [
@@ -1073,6 +1392,7 @@ def run_compose_bridge(config, receiver, sender):
                         report["batched_forwards"] = previous + count - start
                         checkpoint(config, report)
                     if phase == "matrix":
+                        verify(count - start, plan["matrix"])
                         verify(previous + count - start, plan["per_seed"])
                         report["complete"] = True
                         del states[seed]
@@ -1081,6 +1401,7 @@ def run_compose_bridge(config, receiver, sender):
                     raise
                 finally:
                     report["batched_forwards"] = previous + count - start
+                    report["batched_forwards_by_phase"][phase] = count - start
                     checkpoint(config, report)
         verify(count, plan["total"])
         output.close()
@@ -1107,11 +1428,19 @@ def parse_args(argv=None):
     parser.add_argument("--game-alphas", type=float, nargs="+", default=ridge.GAME_ALPHAS)
     parser.add_argument("--noun-orders", choices=("fixed", "both"), default="fixed")
     parser.add_argument("--receiver-blocks", type=int, nargs="+")
+    parser.add_argument("--sender-blocks", type=int, nargs="+")
+    parser.add_argument("--fit-orders", choices=("forward", "reversed"), nargs="+", default=())
+    parser.add_argument(
+        "--context-holdout", choices=("template", "noun_pair"), nargs="+", default=()
+    )
+    parser.add_argument("--mean-only-control", action="store_true")
+    parser.add_argument("--test-alpha-curve", action="store_true")
     args = vars(parser.parse_args(argv))
     args["seeds"] = tuple(args["seeds"] or ((0,) if args["smoke"] else range(5)))
     args["game_alphas"] = tuple(sorted(args["game_alphas"]))
-    if args["receiver_blocks"] is not None:
-        args["receiver_blocks"] = tuple(args["receiver_blocks"])
+    for name in ("receiver_blocks", "sender_blocks", "fit_orders", "context_holdout"):
+        if args[name] is not None:
+            args[name] = tuple(args[name])
     config = Config(**args)
     config.validate()
     return config
