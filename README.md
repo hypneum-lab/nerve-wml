@@ -523,6 +523,27 @@ by the PI; results are reproduced by the test suite and CI, and review
 reports are evidence, not endorsements. No model is listed as a
 co-author of a publication or as a co-author of a commit.
 
+## Resuming a Hopfield portability check
+
+The [P1bis extension](docs/prereg/hopfield-p1bis-ext/prereg.md), its
+[reading amendment](docs/prereg/hopfield-p1bis-ext/amendment-2026-11-06-reading-gate.md)
+and the [original experiment](experiments/hopfield_dream_conf/p1bis_ext.py)
+identify the historical design. Keep a new implementation in a separate
+experiment directory with its own revision and run manifest.
+
+Before comparing speed, replay a fixed set of inputs. Check the initial
+fields, selected states, sweep counts, clipping order and final weights
+individually. Preserve any first mismatch. A replay that injects reference
+states only tests the write operation. Report exact stability, recovery
+after corruption and the original tolerance as separate endpoints. Matching
+aggregate rates can conceal different sets of stable patterns.
+
+For a new device, distinguish a compiled program, a planned device and a
+trace of actual execution. Specify the timing boundary and meter scope.
+Count independent networks separately from patterns and repeat timings.
+Keep exploratory hardware checks outside the original analysis and its
+frozen protocol.
+
 ## License
 
 MIT (code) + CC-BY-4.0 (docs).
