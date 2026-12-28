@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-labelledby="name">
+  <title id="name">Nerve WML · Hypneum Lab</title>
+  <rect width="128" height="128" rx="30" fill="#133859"/><g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M23 95 51 65 34 31M51 65 84 61 101 29M84 61 100 93" stroke="#f7fbff" stroke-width="10"/>
+    <g fill="#66e3ff"><circle cx="23" cy="95" r="11"/><circle cx="34" cy="31" r="11"/><circle cx="101" cy="29" r="11"/><circle cx="100" cy="93" r="11"/></g>
+    <circle cx="51" cy="65" r="13" fill="#133859" stroke="#f7fbff" stroke-width="7"/>
+  </g>
+</svg>
