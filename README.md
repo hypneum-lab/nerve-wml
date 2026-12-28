@@ -15,6 +15,20 @@ Research engine that validates a discrete-code communication layer between heter
 
 **Current state (2026-12-23):** version 1.10.0 in `pyproject.toml`; see the 1.10.0 entry (2026-10-31) and the [Unreleased] section (later fixes and errata) in [`CHANGELOG.md`](CHANGELOG.md). Status blocks marked "Historical snapshot" below are kept as written.
 
+![Communication controls · Send-time guard / Downstream effect. Was the message received and used before measuring its effect?](docs/assets/hypneum-overview.svg)
+
+[Read the guard and consolidation logs](docs/reading-the-controls.md)
+
+## Reading the controls
+
+The N-3 guard caught messages. How many got through in that run?
+`n_received` is zero. The [control guide](docs/reading-the-controls.md)
+points to the two logs that matter here.
+
+There is a second catch in the [LIF results](papers/paper1/figures/lif_edge_null_n50.json).
+At N = 32 the mean clears the null threshold. The lower end of its
+interval doesn't.
+
 ## 2026-10-25 — Phase 0 "truth" errata (documentation only)
 
 Two dated errata from the Hypneum Lab hypothesis review of 2026-10-24
