@@ -15,6 +15,32 @@ All notable changes to `nerve-wml` follow [Keep a Changelog](https://keepachange
 
 ### Docs
 
+- **Erratum 2026-12-30 — the AKOrN arm of the GTM ablation cannot code slot order (README, paper 1, A.4 and Renf 12 notes).**
+  Claim as published: "AKOrN top-cell at n=50 = phase-aligner not coder"
+  (README, Renf 12), and the reading in the A.4 note that the GTM signature
+  is tied to its band structure rather than to oscillator dynamics. What is
+  true: `KuramotoMultiplexer.forward` starts from the mean of the code biases
+  over the seven slots (`track_p/transducer_baselines.py`). Its carrier is
+  therefore the same for every reordering of a sequence, whatever the
+  parameters and the number of steps, up to float rounding (measured:
+  at most 1e-6 on 512 sequences and their reversal, identical predictions).
+  The task asks for the symbol in each slot, and `scripts/gtm_ablation_pilot.py`
+  and `scripts/renf12_akorn_top_50s.py` score each arm on the 128 sequences
+  it was trained on. The accuracy of this arm (0.38 ± 0.31 at 50 seeds) is an
+  in-sample fit by a baseline that is blind to order. It says nothing about
+  AKOrN as specified by Miyato et al., nor about oscillators as coders. The
+  arms also do not start with the same access to order:
+  `GammaThetaMultiplexer` puts slot k in the k-th time window and decodes by
+  least squares on that fixed basis, so an untrained GTM already returns
+  512 unseen sequences exactly. Withdrawn: the "phase-aligner not coder"
+  finding and the band-structure reading. Unchanged: every measured number;
+  the two pairwise spectral-entropy gaps (gtm > null, gtm < simple_gating),
+  which do not use this arm; the cross-architecture note on the Euler
+  integrator. Where corrected: README, paper 1 Limitations (two items),
+  `docs/ARXIV_SUBMISSION.md`, status lines on the A.4 and Renf 12 notes. Kept
+  as record: the notes, their JSON files and the published v1.10.0 archive.
+  Check: `tests/unit/test_kuramoto_multiplexer.py::test_kuramoto_carrier_ignores_slot_order`.
+
 - **Erratum 2026-12-22 — four Claim B readings and EEG reporting (paper 1, README).**
   (1) Round-trip 0.99, cross-merge 0.97 and full-protocol 0.924 were read as
   code information surviving. They are accuracy ratios with a high floor:

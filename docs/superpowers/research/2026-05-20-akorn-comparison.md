@@ -1,5 +1,14 @@
 # AKOrN 4-Arm GTM Ablation — Result Note
 
+> **Status 2026-12-30 — interpretation withdrawn, numbers kept.** The
+> Kuramoto arm averages the seven code slots before the first step and
+> cannot code their order; the GTM arm carries slot order by construction
+> (one time window per slot) and returns unseen sequences exactly before any
+> training; every arm is scored on the sequences it was trained on. The arms
+> therefore differ in built-in access to order, and the reading below that
+> the GTM signature is tied to its band structure rather than to oscillator
+> dynamics does not follow. See the erratum of 2026-12-30 in `CHANGELOG.md`.
+
 **Date.** 2026-05-20
 **Plan.** `docs/superpowers/plans/2026-05-20-A4-akorn-comparison.md`
 **Status.** Smoke complete; 5 seeds × 4 arms × 3 metrics + paired Wilcoxon.
