@@ -126,7 +126,7 @@ Six empirical claims revised per post-sprint validation:
 1. **Synchrony metric invalidated** — top-PC anti-monotone (null 0.32 > GTM 0.20 > simple_gating 0.08); replaced with spectral_entropy
 2. **CKNNA N-dependence artefact** — continuous-kernel nearest-neighbour decay (0.92→0.87, N=256→16384) at constant signal; cross-paper comparisons biased; scooped Gröger 2026 Prop 4.2
 3. **HSIC debiased uninformative** — linear-CKA raw |r| ≤ 0.015 vs all metrics (1750 cells); replaced with spectral_entropy
-4. **AKOrN well-parametrized outperforms GTM** — n_osc=64, lr=0.05: 0.45±0.16 vs GTM 0.20; accuracy bimodal (phase-aligner, not encoder)
+4. **AKOrN well-parametrized outperforms GTM** — n_osc=64, lr=0.05: 0.45±0.16 vs GTM 0.20; accuracy bimodal (phase-aligner, not encoder). **Corrected 2026-12-30:** not a finding; the arm cannot code slot order by construction (erratum in `CHANGELOG.md`)
 5. **Relative repeatability ≈ learned** — non-dominant equality (p=0.627, d_z=−0.25 vs strict hierarchy hypothesis)
 6. **Spectral entropy metric adopted** — monotone proxy (null 1.96 < akorn 1.97 < gtm 2.17 < simple_gating 3.46, p=1.78e-15); canonical ordering at batch=256
 

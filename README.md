@@ -117,6 +117,11 @@ statistical scrutiny. **97 commits, 13 PRs merged**; see
 
 - AKOrN top-cell at n=50 = phase-aligner not coder: synchrony 0.53 ± 0.20
   (cross-host: macM3 0.49 ± 0.19), accuracy bimodal 0.38 ± 0.31.
+  **Corrected 2026-12-30:** withdrawn as a finding. This arm averages the
+  seven slots before the first step and cannot code their order, so the
+  accuracy is an in-sample fit by an order-blind baseline; it says nothing
+  about AKOrN or about oscillators as coders. The numbers stand as measured.
+  See the erratum in [`CHANGELOG.md`](CHANGELOG.md).
 - 3/4 substrates (gtm, simple_gating, null) **bit-exact cross-arch**
   (M1 g13s ↔ M3 Pro g15s ↔ M5 g17g) under PyTorch deterministic path;
   Kuramoto Euler integrator is the only cross-arch-divergent arm.

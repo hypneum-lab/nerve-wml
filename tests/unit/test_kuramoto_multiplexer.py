@@ -33,3 +33,19 @@ def test_kuramoto_phase_state_evolves():
     carrier_long = m.forward(codes, n_steps=20)
     # Longer integration produces a different terminal phase pattern.
     assert not torch.allclose(carrier_short, carrier_long, atol=1e-6)
+
+
+def test_kuramoto_carrier_ignores_slot_order():
+    torch.manual_seed(3)
+    m = KuramotoMultiplexer(alphabet_size=64, n_symbols=7)
+    codes = torch.randint(0, 64, (64, 7))
+    reordered = codes.flip(-1)
+    assert not torch.equal(codes, reordered)
+    # forward() starts from the mean of the slot biases, so the carrier
+    # cannot tell which slot holds which symbol (erratum 2026-12-30).
+    carrier = m.forward(codes)
+    carrier_reordered = m.forward(reordered)
+    assert torch.allclose(carrier, carrier_reordered, atol=1e-5)
+    assert torch.equal(
+        m.demodulate(carrier), m.demodulate(carrier_reordered)
+    )

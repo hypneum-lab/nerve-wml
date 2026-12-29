@@ -1,5 +1,11 @@
 # Renf 12 — AKOrN top cell at 50 seeds
 
+> **Status 2026-12-30 — reading corrected, numbers kept.** The arm measured
+> here averages the seven code slots before the first Kuramoto step, so its
+> carrier cannot depend on slot order, and it is scored on the sequences it
+> was trained on. "Phase-aligner, not coder" describes this baseline; it is
+> not a finding about AKOrN. See the erratum of 2026-12-30 in `CHANGELOG.md`.
+
 **Date:** 2026-05-20
 **Host:** macm1 (Apple M1, 10 workers)
 **Script:** `scripts/renf12_akorn_top_50s.py`
